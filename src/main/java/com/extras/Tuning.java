@@ -189,7 +189,7 @@ public class Tuning {
 
     private static void shove(Entity entity, Vec3 velocity) {
         entity.setDeltaMovement(velocity);
-        entity.hurtMarked = true;
+        entity.syncVelocity = true;
     }
 
     private static void particles(ServerLevel level, ParticleOptions type, Vec3 at, int count, double spread) {
