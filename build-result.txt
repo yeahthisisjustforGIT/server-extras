@@ -1,24 +1,4 @@
-status: failure
-/home/runner/work/server-extras/server-extras/src/main/java/com/extras/Tuning.java:192: error: cannot find symbol
-        entity.hurtMarked = true;
-              ^
-  symbol:   variable hurtMarked
-  location: variable entity of type Entity
---
-* What went wrong:
-Execution failed for task ':compileJava' (registered by plugin class 'org.gradle.api.plugins.JavaBasePlugin').
-> Compilation failed; see the compiler output below.
-  /home/runner/work/server-extras/server-extras/src/main/java/com/extras/Tuning.java:192: error: cannot find symbol
-          entity.hurtMarked = true;
-                ^
-    symbol:   variable hurtMarked
-    location: variable entity of type Entity
---
-/home/runner/work/server-extras/server-extras/src/main/java/com/extras/Tuning.java:192: error: cannot find symbol
-        entity.hurtMarked = true;
-              ^
-  symbol:   variable hurtMarked
-  location: variable entity of type Entity
---
-BUILD FAILED in 13s
-1 actionable task: 1 executed
+status: success
+BUILD SUCCESSFUL in 12s
+4 actionable tasks: 4 executed
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.6.0/userguide/configuration_cache_enabling.html
