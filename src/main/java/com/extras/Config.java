@@ -13,8 +13,7 @@ import java.util.Map;
 public class Config {
     public static class Data {
         public java.util.List<String> loaders = new java.util.ArrayList<>();
-        public double eyeHeight = 0.16;
-        public double eyeSpacing = 0.12;
+        public int eyeGap = 2, eyeRow = 1, eyeWidth = 1, eyeHeightPixels = 1, eyeOuterLayer = 1;
         public Map<String, String> auras = new HashMap<>();
     }
 

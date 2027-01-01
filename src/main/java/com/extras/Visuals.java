@@ -39,6 +39,7 @@ public class Visuals implements ClientModInitializer {
         double time = (mc.level.getGameTime() % 24000) + partial;
         solid.clear();
         glow.clear();
+        viewer = context.levelState().cameraRenderState.pos;
 
         for (Player p : mc.level.players()) {
             if (p.isSpectator()) continue;
@@ -200,10 +201,42 @@ public class Visuals implements ClientModInitializer {
         return (n - Math.floor(n)) * 2 - 1;
     }
 
-    // ---------- auras ----------
+    // ---------- auras: pixel art, like Minecraft's own particles ----------
 
-    private static int pick(String hex, int fallback) {
-        return hex.equals("-") ? fallback : Integer.parseInt(hex, 16);
+    private static final String[][] FLAME = {
+            {"..X..", "..XX.", ".XoX.", ".XooX", "XoooX", ".XXX."},
+            {".X.", ".X.", "XoX", "XoX", ".X."},
+            {"X", "o"}};
+    private static final String[] SPARK = {".X.", "XoX", ".X."};
+    private static final String[] BOLT = {"..Xo", ".Xo.", "XooX", "..oX", ".oX.", "oX.."};
+    private static final String[][] PETAL = {{".XX", "XoX", "X.."}, {"XX.", "XoX", "..X"}};
+    private static final String[][] FLAKE = {{"X.X", ".o.", "X.X"}, {".X.", "XoX", ".X."}};
+    private static final String[][] STAR = {{"..X..", "..X..", "XXoXX", "..X..", "..X.."}, {".X.", "XoX", ".X."}};
+    private static final String[] DROP = {".X.", ".X.", "XoX", "XXX", ".X."};
+    private static final String[][] SMOKE = {{".XX.", "XXoX", "XoXX", ".XX."}, {".X.", "XoX", ".X."}, {"X"}};
+    private static final String[] WING = {
+            "........XXX.", "......XXooX.", "....XXooooX.", "..XXoooooXX.", "XXooooooXX..",
+            "XooXoooXoX..", "XoX.XoX.XX..", "XX..XX..X...", "X...X......."};
+
+    private Vec3 viewer = Vec3.ZERO;
+
+    /** A flat pixel-art picture that always faces the camera. X is the main colour, o the accent. */
+    private void sprite(Vec3 c, String[] art, double px, int main, int accent, double alpha) {
+        Vec3 forward = unit(c.subtract(viewer), Z);
+        Vec3 right = unit(forward.cross(Y), X);
+        picture(c, right, right.cross(forward), art, px, main, accent, alpha);
+    }
+
+    private void picture(Vec3 c, Vec3 right, Vec3 up, String[] art, double px, int main, int accent, double alpha) {
+        int width = art[0].length(), height = art.length;
+        for (int row = 0; row < height; row++) {
+            for (int col = 0; col < width; col++) {
+                char pixel = art[row].charAt(col);
+                if (pixel == '.') continue;
+                Vec3 at = c.add(right.scale((col + 0.5 - width / 2.0) * px)).add(up.scale((height / 2.0 - row - 0.5) * px));
+                box(solid, at, right.scale(px / 2), up.scale(px / 2), argb(alpha, pixel == 'o' ? accent : main));
+            }
+        }
     }
 
     private void aura(Player p, String settings, float partial, double time, boolean self) {
@@ -211,18 +244,18 @@ public class Visuals implements ClientModInitializer {
         if (s.length < 7 || s[0].equals("off")) return;
         String style = s[0];
         int[] base = switch (style) {
-            case "saiyan" -> new int[]{0xFFC400, 0xFFF6B0};
-            case "kaioken" -> new int[]{0xD0100A, 0xFF7A50};
+            case "saiyan" -> new int[]{0xFFB000, 0xFFF6B0};
+            case "kaioken" -> new int[]{0xD0100A, 0xFF8A50};
             case "blue" -> new int[]{0x1560FF, 0x90E0FF};
-            case "cursed" -> new int[]{0x30C8FF, 0xC8F4FF};
-            case "shadow" -> new int[]{0x12001C, 0x7A20C0};
+            case "cursed" -> new int[]{0x1890FF, 0xC8F4FF};
+            case "shadow" -> new int[]{0x180824, 0x7A20C0};
             case "sakura" -> new int[]{0xFF8FBC, 0xFFE0EC};
             case "lightning" -> new int[]{0x50A0FF, 0xF0FAFF};
-            case "frost" -> new int[]{0x80D8FF, 0xFFFFFF};
-            case "galaxy" -> new int[]{0x6A30D0, 0xFFE8A0};
+            case "frost" -> new int[]{0x90D8FF, 0xFFFFFF};
+            case "galaxy" -> new int[]{0x8A50F0, 0xFFE8A0};
             case "water" -> new int[]{0x1880E0, 0xA0F0FF};
-            case "halo" -> new int[]{0xFFD860, 0xFFFFF0};
-            case "wings" -> new int[]{0xE02020, 0xFFA040};
+            case "halo" -> new int[]{0xFFD020, 0xFFF8B0};
+            case "wings" -> new int[]{0xC01818, 0xFF8030};
             default -> new int[]{0x9B30FF, 0xF4E4FF};
         };
         int main = pick(s[1], base[0]);
@@ -232,117 +265,162 @@ public class Visuals implements ClientModInitializer {
         double t = time * Double.parseDouble(s[4]);
         Vec3 feet = p.getPosition(partial);
         List<Part> body = body(p, partial, self);
-        // Flames stream backwards when you move.
-        Vec3 drag = new Vec3(p.getX() - p.xo, p.getY() - p.yo, p.getZ() - p.zo).scale(-2.5);
-        if (drag.length() > 1.2) drag = drag.normalize().scale(1.2);
-        boolean upright = p.getPose() == Pose.STANDING || p.getPose() == Pose.CROUCHING;
-        int solidStart = solid.size(), glowStart = glow.size();
+        // Particles trail behind when you move.
+        Vec3 drag = new Vec3(p.getX() - p.xo, p.getY() - p.yo, p.getZ() - p.zo).scale(-2.0);
+        if (drag.length() > 1.0) drag = drag.normalize();
+        double top = self ? 0.7 : 2.1;
 
-        if (upright) {
-            switch (style) {
-                case "saiyan", "kaioken", "blue" ->
-                        flames(feet, main, accent, style.equals("kaioken") ? 2.8 : 2.5, t, self, drag);
-                case "cursed" -> cursed(p, feet, partial, t, main, accent);
-                case "shadow" -> shadow(feet, t, self, main, accent);
-                case "sakura" -> sakura(feet, t, self, main, accent);
-                case "cubes" -> cubes(feet, t, self, main, accent);
-                default -> { }
-            }
-            if (size != 1) {
-                resize(solid, solidStart, feet, size);
-                resize(glow, glowStart, feet, size);
-            }
-        }
-
-        // The part that sticks to the model, so it turns and tilts with you.
+        glint(body, main, 0.05);
         switch (style) {
-            case "saiyan", "kaioken", "blue" -> { shell(body, main, 0.08, size); wisps(glow, body, main, accent, 0.26, size, t * 1.3, 6); }
-            case "cursed" -> { shell(body, main, 0.06, size); wisps(glow, body, main, accent, 0.18, size, t, 3); }
-            case "shadow" -> { shell(body, accent, 0.05, size); wisps(solid, body, main, main, 0.3, size, t * 0.7, 5); }
-            case "sakura" -> { shell(body, main, 0.05, size); petals(body, t, main, accent, size); }
-            case "cubes" -> { shell(body, main, 0.05, size); cubes(body, t, main, accent, size); }
-            case "lightning" -> { shell(body, main, 0.08, size); arcs(body, t, main, accent, size); }
-            case "frost" -> { shell(body, accent, 0.06, size); frost(body, feet, t, main, accent, size); }
-            case "galaxy" -> { shell(body, main, 0.1, size); galaxy(feet, t, main, accent, size, self); }
-            case "water" -> { shell(body, main, 0.08, size); water(feet, t, main, accent, size, self); }
-            case "halo" -> { shell(body, main, 0.04, size); halo(t, main, accent, size); }
-            case "wings" -> { shell(body, main, 0.05, size); wings(t, main, accent, size); }
+            case "saiyan", "kaioken", "blue" -> {
+                double height = style.equals("kaioken") ? top * 1.15 : top;
+                rising(feet, drag, FLAME, 22, 0.6, height, 0.04, t * 1.4, main, accent, size);
+                clinging(body, FLAME, 3, 0.25, 0.022, t * 1.6, main, accent, size);
+            }
+            case "cursed" -> {
+                for (Vec3 hand : hands) {
+                    rising(hand.add(0, -0.15, 0), drag, FLAME, 9, 0.14, 0.55, 0.026, t * 1.8, main, accent, size);
+                }
+                clinging(body, FLAME, 1, 0.2, 0.018, t, main, accent, size);
+            }
+            case "shadow" -> {
+                rising(feet, drag, SMOKE, 22, 0.55, top * 0.8, 0.05, t * 0.7, main, accent, size);
+                rising(feet, drag, new String[][]{SPARK}, 6, 0.5, top, 0.025, t * 0.5, accent, main, size);
+            }
+            case "sakura" -> falling(feet, drag, PETAL, 24, top, 0.032, t, main, accent, size);
+            case "frost" -> {
+                falling(feet, drag, FLAKE, 26, top, 0.028, t * 0.8, main, accent, size);
+                clinging(body, FLAKE, 2, 0.08, 0.02, t * 0.5, main, accent, size);
+            }
+            case "galaxy" -> {
+                for (int i = 0; i < 18; i++) {
+                    double a = t * (0.04 + (i % 3) * 0.012) + i * 1.05;
+                    double r = (0.65 + (i % 3) * 0.2) * size;
+                    Vec3 star = feet.add(Math.cos(a) * r, (self ? 0.4 : 1.0) + Math.sin(a + i % 3) * 0.35, Math.sin(a) * r);
+                    sprite(star, STAR[(int) ((t * 0.15 + i) % 2)], 0.022 * size, i % 3 == 0 ? accent : main, accent, 1);
+                }
+            }
+            case "water" -> {
+                for (int i = 0; i < 28; i++) {
+                    double h = (t * 0.018 + i / 28.0) % 1.0;
+                    double a = t * 0.1 + h * 8 + (i % 2) * Math.PI;
+                    double r = (0.65 - h * 0.15) * size;
+                    sprite(feet.add(Math.cos(a) * r, h * top, Math.sin(a) * r), DROP, 0.025 * size, main, accent,
+                            Math.min(1, (1 - h) * 2));
+                }
+            }
+            case "lightning" -> {
+                int frame = (int) (t / 2);
+                for (int i = 0; i < 9; i++) {
+                    if (noise(i, frame, 5) < -0.2) continue;
+                    Vec3 at = feet.add(noise(i, frame, 0) * 0.6 * size, Math.abs(noise(i, frame, 1)) * top,
+                            noise(i, frame, 2) * 0.6 * size);
+                    sprite(at, BOLT, (0.028 + 0.012 * Math.abs(noise(i, frame, 3))) * size, main, accent, 1);
+                }
+            }
+            case "cubes" -> {
+                for (int i = 0; i < 18; i++) {
+                    double rise = (t * 0.015 + i / 18.0) % 1.0;
+                    double a = t * 0.06 + i * 2.399;
+                    cube(solid, feet.add(Math.cos(a) * 0.7 * size, rise * top, Math.sin(a) * 0.7 * size).add(drag.scale(rise)),
+                            (0.06 * (1 - rise) + 0.02) * size, t * 0.1 + i, argb(1, i % 3 == 0 ? accent : main));
+                }
+            }
+            case "halo" -> {
+                if (head != null) {
+                    Vec3 up = head.y.normalize(), x = head.x.normalize(), z = head.z.normalize();
+                    Vec3 center = head.c.add(up.scale(0.4 + 0.025 * Math.sin(t * 0.1)));
+                    for (int i = 0; i < 16; i++) {
+                        double a = t * 0.04 + i * Math.PI / 8;
+                        cube(solid, center.add(x.scale(Math.cos(a) * 0.23 * size)).add(z.scale(Math.sin(a) * 0.23 * size)),
+                                0.03 * size, 0, argb(1, i % 4 == 0 ? accent : main));
+                    }
+                    rising(center.add(0, -0.05, 0), drag, new String[][]{SPARK}, 5, 0.3, 0.3, 0.018, t * 0.6, accent, main, size);
+                }
+            }
+            case "wings" -> {
+                if (torso != null) {
+                    Vec3 up = torso.y.normalize(), right = torso.x.normalize(), front = torso.z.normalize();
+                    Vec3 root = torso.c.add(up.scale(0.15)).subtract(front.scale(0.15));
+                    double flap = 0.45 + 0.3 * Math.sin(t * 0.12);
+                    double px = 0.075 * size;
+                    for (int side = -1; side <= 1; side += 2) {
+                        Vec3 out = right.scale(side * Math.cos(flap)).subtract(front.scale(Math.sin(flap)));
+                        picture(root.add(out.scale(6 * px)), out, up, WING, px, main, accent, 1);
+                    }
+                }
+            }
             default -> { }
         }
+
         if (s[6].equals("on")) {
-            ring(glow, feet.add(0, 0.05, 0), X, Z, (0.75 + 0.08 * Math.sin(t * 0.4)) * size, 0.3, argb(0.5, main));
-            double wave = (t * 0.035) % 1.0;
-            ring(glow, feet.add(0, 0.04, 0), X, Z, (0.4 + wave * 1.3) * size, 0.12, argb(0.6 * (1 - wave), accent));
+            for (int i = 0; i < 24; i++) {
+                double a = i * Math.PI / 12 + t * 0.03;
+                double r = (0.8 + 0.07 * Math.sin(t * 0.3 + i)) * size;
+                box(solid, feet.add(Math.cos(a) * r, 0.02, Math.sin(a) * r), X.scale(0.035), Z.scale(0.035),
+                        argb(0.9, i % 3 == 0 ? accent : main));
+            }
         }
-        if (s[5].equals("on")) sparks(feet, accent, t, self);
+        if (s[5].equals("on")) {
+            int frame = (int) (t / 3);
+            for (int i = 0; i < 4; i++) {
+                if (noise(i, frame, 9) < 0) continue;
+                Vec3 at = feet.add(noise(i, frame, 6) * 0.7, Math.abs(noise(i, frame, 7)) * top, noise(i, frame, 8) * 0.7);
+                sprite(at, SPARK, 0.022, accent, 0xFFFFFF, 1);
+            }
+        }
     }
 
-    private void resize(List<Quad> list, int start, Vec3 origin, double size) {
-        for (int i = start; i < list.size(); i++) {
-            Quad q = list.get(i);
-            list.set(i, new Quad(origin.lerp(q.a, size), origin.lerp(q.b, size), origin.lerp(q.c, size),
-                    origin.lerp(q.d, size), q.from, q.to));
-        }
-    }
-
-    private void flames(Vec3 feet, int outer, int inner, double height, double time, boolean self, Vec3 drag) {
-        double top = self ? 0.8 : height * (1 + 0.14 * Math.sin(time * 0.22) + 0.08 * Math.sin(time * 0.57));
-        int count = 18;
+    /** Particles that float up around a spot, shrinking as they go. */
+    private void rising(Vec3 base, Vec3 drag, String[][] frames, int count, double radius, double height, double px,
+                        double time, int main, int accent, double size) {
         for (int i = 0; i < count; i++) {
-            double angle = Math.PI * 2 * i / count + time * 0.045 + Math.sin(time * 0.2 + i) * 0.18;
-            Vec3 out = new Vec3(Math.cos(angle), 0, Math.sin(angle));
-            Vec3 side = new Vec3(-out.z, 0, out.x);
-            double flicker = 0.55 + 0.3 * Math.sin(time * 0.9 + i * 2.4) + 0.15 * Math.sin(time * 1.7 + i * 5.1);
-            Vec3 base = feet.add(out.scale(0.55));
-            Vec3 tip = feet.add(out.scale(0.28 + 0.12 * Math.sin(time * 0.4 + i)))
-                    .add(side.scale(0.24 * Math.sin(time * 0.8 + i * 1.7))).add(0, top * flicker, 0).add(drag);
-            streak(glow, base, tip, side, 0.34, argb(0.45, outer));
-            streak(glow, base, base.lerp(tip, 0.6), side, 0.16, argb(0.55, inner));
-        }
-        // Energy rising off the ground.
-        for (int i = 0; i < 3; i++) {
-            double rise = (time * 0.04 + i / 3.0) % 1.0;
-            ring(glow, feet.add(0, rise * top * 0.6, 0), X, Z, 0.75 - rise * 0.3, 0.08, argb(0.5 * (1 - rise), inner));
+            double life = (time * 0.03 + Math.abs(noise(i, count, 4))) % 1.0;
+            double a = i * 2.399 + time * 0.02;
+            double r = radius * size * (1 - life * 0.45);
+            Vec3 at = base.add(Math.cos(a) * r, life * height * size, Math.sin(a) * r).add(drag.scale(life));
+            sprite(at, frames[(int) (life * frames.length)], px * size, main, accent, Math.min(1, (1 - life) * 2.5));
         }
     }
 
-    private void shadow(Vec3 feet, double time, boolean self, int main, int accent) {
-        double top = self ? 0.8 : 2.1;
-        for (int i = 0; i < 18; i++) {
-            double rise = (time * 0.025 + i / 18.0) % 1.0;
-            double angle = time * 0.08 + i * 2.399;
-            Vec3 from = feet.add(Math.cos(angle) * 0.6, rise * top, Math.sin(angle) * 0.6);
-            Vec3 to = feet.add(Math.cos(angle + 0.9) * 0.5, rise * top + 0.35, Math.sin(angle + 0.9) * 0.5);
-            streak(solid, from, to, Y, 0.22 * (1 - rise), argb(0.75, main));
-            streak(glow, from, to, Y, 0.06, argb(0.5 * (1 - rise), accent));
+    /** Particles that drift down around you. */
+    private void falling(Vec3 feet, Vec3 drag, String[][] frames, int count, double height, double px, double time,
+                         int main, int accent, double size) {
+        for (int i = 0; i < count; i++) {
+            double life = (time * 0.012 + i / (double) count) % 1.0;
+            double a = i * 2.399 + time * 0.035;
+            double r = (0.55 + 0.35 * Math.abs(noise(i, 1, 1))) * size;
+            Vec3 at = feet.add(Math.cos(a) * r, (1 - life) * height, Math.sin(a) * r).add(drag.scale(life));
+            sprite(at, frames[(int) ((time * 0.12 + i) % frames.length)], px * size, main, accent,
+                    Math.min(1, (1 - life) * 4));
         }
-        ring(solid, feet.add(0, 0.02, 0), X, Z, 0.05, 1.0, argb(0.6, main));
-        ring(glow, feet.add(0, 0.04, 0), X, Z, 0.9, 0.12, argb(0.6, accent));
     }
 
-    private void sakura(Vec3 feet, double time, boolean self, int main, int accent) {
-        double top = self ? 0.8 : 2.2;
-        for (int i = 0; i < 30; i++) {
-            double fall = 1.0 - (time * 0.012 + i / 30.0) % 1.0;
-            double angle = time * 0.05 + i * 2.399;
-            double r = 0.55 + 0.35 * Math.abs(noise(i, 1, 1));
-            Vec3 c = feet.add(Math.cos(angle) * r, fall * top, Math.sin(angle) * r);
-            Vec3 u = new Vec3(Math.cos(time * 0.2 + i), Math.sin(time * 0.15 + i), 0).scale(0.07);
-            Vec3 v = new Vec3(0, Math.cos(time * 0.17 + i), Math.sin(time * 0.17 + i)).scale(0.045);
-            int color = argb(0.9, i % 3 == 0 ? accent : main);
-            solid.add(new Quad(c.add(u), c.add(v), c.subtract(u), c.subtract(v), color, color));
+    /** Small particles that start on the skin, so they move with the model. */
+    private void clinging(List<Part> body, String[][] frames, int perPart, double lift, double px, double time,
+                          int main, int accent, double size) {
+        int n = 0;
+        for (Part part : body) {
+            n++;
+            for (int i = 0; i < perPart; i++) {
+                double life = (time * 0.05 + Math.abs(noise(i, n, 3))) % 1.0;
+                Vec3 at = skin(part, i + (int) (time / 20), n).add(0, life * lift, 0);
+                sprite(at, frames[(int) (life * frames.length)], px * size, main, accent, 1 - life);
+            }
         }
-        ring(glow, feet.add(0, 0.03, 0), X, Z, 0.75, 0.25, argb(0.4, main));
     }
 
-    private void cubes(Vec3 feet, double time, boolean self, int main, int accent) {
-        for (int i = 0; i < 20; i++) {
-            double rise = (time * 0.015 + i / 20.0) % 1.0;
-            double angle = time * 0.07 + i * 2.399;
-            Vec3 c = feet.add(Math.cos(angle) * 0.75, rise * (self ? 0.8 : 2.2), Math.sin(angle) * 0.75);
-            double half = 0.07 * (1 - rise) + 0.02;
-            cube(solid, c, half, time * 0.1 + i, argb(0.9, i % 3 == 0 ? accent : main));
-            cube(glow, c, half * 1.8, time * 0.1 + i, argb(0.25, main));
+    /** A faint tint on the model itself, like an enchantment. */
+    private void glint(List<Part> body, int color, double alpha) {
+        for (Part part : body) {
+            Vec3 x = part.x.scale(1.08), y = part.y.scale(1.04), z = part.z.scale(1.08);
+            int c = argb(alpha, color);
+            box(glow, part.c.add(x), y, z, c);
+            box(glow, part.c.subtract(x), y, z, c);
+            box(glow, part.c.add(y), x, z, c);
+            box(glow, part.c.subtract(y), x, z, c);
+            box(glow, part.c.add(z), x, y, c);
+            box(glow, part.c.subtract(z), x, y, c);
         }
     }
 
@@ -351,6 +429,10 @@ public class Visuals implements ClientModInitializer {
 
     private Part torso, head;
     private final List<Vec3> hands = new ArrayList<>();
+
+    private static int pick(String hex, int fallback) {
+        return hex.equals("-") ? fallback : Integer.parseInt(hex, 16);
+    }
 
     /** Boxes that follow the head, torso, arms and legs in whatever pose the player is in. */
     private List<Part> body(Player p, float partial, boolean self) {
@@ -434,125 +516,6 @@ public class Visuals implements ClientModInitializer {
         return new Part(joint.add(down.scale(6 * px)), right.scale(half), down.scale(6 * px), depth.scale(half));
     }
 
-    /** Electricity crawling over the skin. */
-    private void arcs(List<Part> body, double time, int main, int accent, double size) {
-        int frame = (int) (time / 2);
-        int n = 0;
-        for (Part part : body) {
-            n++;
-            for (int i = 0; i < 2; i++) {
-                Vec3 from = skin(part, i + frame, n);
-                Vec3 to = skin(part, i + frame + 5, n + 3);
-                bolt(from, to, 0.09 * size, time, n * 7 + i, argb(0.95, i == 0 ? accent : main));
-            }
-        }
-    }
-
-    /** Ice crystals around the body and snow drifting down. */
-    private void frost(List<Part> body, Vec3 feet, double time, int main, int accent, double size) {
-        int n = 0;
-        for (Part part : body) {
-            n++;
-            for (int i = 0; i < 4; i++) {
-                Vec3 base = skin(part, i, n);
-                Vec3 out = unit(base.subtract(part.c), Y);
-                double length = (0.12 + 0.05 * Math.sin(time * 0.15 + i + n)) * size;
-                streak(solid, base, base.add(out.scale(length)), unit(out.cross(Y), X), 0.07, argb(0.85, main));
-                double fall = (time * 0.012 + Math.abs(noise(i, n, 3))) % 1.0;
-                Vec3 flake = base.add(out.scale(0.3 * size)).add(0, 0.4 - fall * 0.8, 0);
-                cube(solid, flake, 0.016 * size, time * 0.1 + i, argb(0.9 * (1 - fall), accent));
-            }
-        }
-    }
-
-    /** Stars on tilted orbits. */
-    private void galaxy(Vec3 feet, double time, int main, int accent, double size, boolean self) {
-        Vec3 center = feet.add(0, self ? 0.4 : 1.0, 0);
-        for (int i = 0; i < 36; i++) {
-            int lane = i % 3;
-            double a = time * (0.05 + lane * 0.015) + i * 0.52;
-            double r = (0.6 + lane * 0.18) * size;
-            double tilt = (lane - 1) * 0.6;
-            Vec3 star = center.add(Math.cos(a) * r, Math.sin(a) * r * Math.sin(tilt), Math.sin(a) * r * Math.cos(tilt));
-            double twinkle = 0.6 + 0.4 * Math.sin(time * 0.4 + i);
-            cube(solid, star, 0.018, a, argb(1.0, i % 4 == 0 ? accent : main));
-            cube(glow, star, 0.05 * twinkle, a, argb(0.35, i % 4 == 0 ? accent : main));
-        }
-    }
-
-    /** Two ribbons of water spiralling up, with bubbles. */
-    private void water(Vec3 feet, double time, int main, int accent, double size, boolean self) {
-        double top = self ? 0.8 : 2.0;
-        for (int strand = 0; strand < 2; strand++) {
-            for (int i = 0; i < 40; i++) {
-                double h = i / 40.0;
-                double a = time * 0.12 + h * 9 + strand * Math.PI;
-                double next = a + 9 / 40.0;
-                double r = (0.65 - h * 0.15) * size;
-                Vec3 from = feet.add(Math.cos(a) * r, h * top, Math.sin(a) * r);
-                Vec3 to = feet.add(Math.cos(next) * r, (h + 1 / 40.0) * top, Math.sin(next) * r);
-                Vec3 half = Y.scale(0.07 * Math.sin(Math.PI * h) + 0.01);
-                int color = argb(0.55, i % 5 == 0 ? accent : main);
-                glow.add(new Quad(from.subtract(half), from.add(half), to.add(half), to.subtract(half), color, color));
-            }
-        }
-        for (int i = 0; i < 10; i++) {
-            double rise = (time * 0.02 + i / 10.0) % 1.0;
-            Vec3 c = feet.add(Math.cos(i * 2.399) * 0.5, rise * top, Math.sin(i * 2.399) * 0.5);
-            sphere(glow, c, 0.035 * size, argb(0.5 * (1 - rise), accent));
-        }
-    }
-
-    /** A turning ring of light over the head, tilting with it. */
-    private void halo(double time, int main, int accent, double size) {
-        if (head == null) return;
-        Vec3 up = head.y.normalize(), x = head.x.normalize(), z = head.z.normalize();
-        Vec3 center = head.c.add(up.scale(0.42 + 0.02 * Math.sin(time * 0.1)));
-        ring(solid, center, x, z, 0.24 * size, 0.035, argb(1.0, main));
-        ring(glow, center, x, z, 0.21 * size, 0.1, argb(0.5, accent));
-        for (int i = 0; i < 8; i++) {
-            double a = time * 0.06 + Math.PI * i / 4;
-            Vec3 dir = x.scale(Math.cos(a)).add(z.scale(Math.sin(a)));
-            streak(glow, center.add(dir.scale(0.27 * size)), center.add(dir.scale(0.42 * size)), up, 0.05,
-                    argb(0.8, main));
-        }
-    }
-
-    /** Wings of energy that grow out of your back and flap. */
-    private void wings(double time, int main, int accent, double size) {
-        if (torso == null) return;
-        Vec3 up = torso.y.normalize(), right = torso.x.normalize(), front = torso.z.normalize();
-        Vec3 root = torso.c.add(up.scale(0.18)).subtract(front.scale(0.16));
-        double flap = 0.35 + 0.3 * Math.sin(time * 0.12);
-        for (int side = -1; side <= 1; side += 2) {
-            Vec3 out = right.scale(side * Math.cos(flap)).subtract(front.scale(Math.sin(flap)));
-            for (int i = 0; i < 7; i++) {
-                double f = i / 6.0;
-                Vec3 bone = root.add(out.scale((0.15 + f * 0.85) * size)).add(up.scale(Math.sin(f * 2.4) * 0.45 * size));
-                Vec3 tip = bone.add(out.scale(0.25 * size)).add(up.scale(-(0.35 + 0.3 * Math.sin(f * 3.1)) * size));
-                streak(glow, bone, tip, out, 0.22 * size, argb(0.65, main));
-                streak(glow, bone, bone.lerp(tip, 0.55), out, 0.1 * size, argb(0.8, accent));
-            }
-        }
-    }
-
-    /** A thin glow wrapped right around the body. */
-    private void shell(List<Part> body, int color, double alpha, double size) {
-        double grow = 0.035 * size;
-        for (Part part : body) {
-            Vec3 x = part.x.add(part.x.normalize().scale(grow));
-            Vec3 y = part.y.add(part.y.normalize().scale(grow));
-            Vec3 z = part.z.add(part.z.normalize().scale(grow));
-            int c = argb(alpha, color);
-            box(glow, part.c.add(x), y, z, c);
-            box(glow, part.c.subtract(x), y, z, c);
-            box(glow, part.c.add(y), x, z, c);
-            box(glow, part.c.subtract(y), x, z, c);
-            box(glow, part.c.add(z), x, y, c);
-            box(glow, part.c.subtract(z), x, y, c);
-        }
-    }
-
     /** A point on the skin of a body part; i and n pick which one. */
     private Vec3 skin(Part part, int i, int n) {
         double a = noise(i, n, 1), b = noise(i, n, 2);
@@ -560,55 +523,6 @@ public class Visuals implements ClientModInitializer {
         Vec3 along = (i % 2 == 0) ? part.x : part.z;
         double sign = (i % 4 < 2) ? 1.08 : -1.08;
         return part.c.add(face.scale(sign)).add(along.scale(a)).add(part.y.scale(b));
-    }
-
-    /** Flames that start on the skin and lick upwards. */
-    private void wisps(List<Quad> list, List<Part> body, int outer, int inner, double length, double size,
-                       double time, int perPart) {
-        int n = 0;
-        for (Part part : body) {
-            n++;
-            for (int i = 0; i < perPart; i++) {
-                double life = (time * 0.07 + Math.abs(noise(i, n, 3))) % 1.0;
-                Vec3 base = skin(part, i, n);
-                Vec3 out = unit(new Vec3(base.x - part.c.x, 0, base.z - part.c.z), X);
-                base = base.add(0, life * 0.18, 0);
-                Vec3 tip = base.add(out.scale(0.07 * size)).add(0, length * size * (1 - life * 0.5), 0);
-                Vec3 side = unit(out.cross(Y), X);
-                streak(list, base, tip, side, 0.13 * (1 - life * 0.6), argb(0.55 * (1 - life), outer));
-                streak(list, base, base.lerp(tip, 0.55), side, 0.06, argb(0.7 * (1 - life), inner));
-            }
-        }
-    }
-
-    private void petals(List<Part> body, double time, int main, int accent, double size) {
-        int n = 0;
-        for (Part part : body) {
-            n++;
-            for (int i = 0; i < 5; i++) {
-                double life = (time * 0.015 + Math.abs(noise(i, n, 3))) % 1.0;
-                Vec3 base = skin(part, i, n);
-                Vec3 out = unit(new Vec3(base.x - part.c.x, 0, base.z - part.c.z), X);
-                Vec3 c = base.add(out.scale(life * 0.35 * size)).add(0, -life * 0.4, 0);
-                Vec3 u = new Vec3(Math.cos(time * 0.2 + i), Math.sin(time * 0.15 + i), 0).scale(0.05 * size);
-                Vec3 w = new Vec3(0, Math.cos(time * 0.17 + i), Math.sin(time * 0.17 + i)).scale(0.032 * size);
-                int color = argb(0.9 * (1 - life), i % 3 == 0 ? accent : main);
-                solid.add(new Quad(c.add(u), c.add(w), c.subtract(u), c.subtract(w), color, color));
-            }
-        }
-    }
-
-    /** Little blocks peeling off the body and floating up. */
-    private void cubes(List<Part> body, double time, int main, int accent, double size) {
-        int n = 0;
-        for (Part part : body) {
-            n++;
-            for (int i = 0; i < 5; i++) {
-                double life = (time * 0.025 + Math.abs(noise(i, n, 3))) % 1.0;
-                Vec3 c = skin(part, i, n).add(0, life * 0.45 * size, 0);
-                cube(solid, c, 0.035 * size * (1 - life) + 0.008, time * 0.1 + i, argb(0.9, i % 3 == 0 ? accent : main));
-            }
-        }
     }
 
     /** A Minecraft-style block, turned around its upright axis. */
@@ -664,55 +578,38 @@ public class Visuals implements ClientModInitializer {
         }
     }
 
-    private void sparks(Vec3 feet, int color, double time, boolean self) {
-        if (self) return;
-        int frame = (int) (time / 4);
-        for (int i = 0; i < 3; i++) {
-            if (noise(i, frame, 3) < 0.1) continue;
-            Vec3 from = feet.add(noise(i, frame, 0) * 0.6, 0.4 + Math.abs(noise(i, frame, 1)) * 1.4,
-                    noise(i, frame, 2) * 0.6);
-            bolt(from, from.add(noise(i, frame, 4) * 0.4, 0.5, noise(i, frame, 5) * 0.4), 0.18, time, i,
-                    argb(0.9, color));
-        }
-    }
-
-    private void cursed(Player p, Vec3 feet, float partial, double time, int main, int accent) {
-        int side = -1;
-        for (Vec3 hand : hands) {
-            sphere(solid, hand, 0.15 + 0.02 * Math.sin(time * 0.9), argb(0.35, main));
-            sphere(glow, hand, 0.22 + 0.03 * Math.sin(time * 0.7 + side), argb(0.18, main));
-            for (int i = 0; i < 7; i++) {
-                double angle = Math.PI * 2 * i / 7;
-                Vec3 out = new Vec3(Math.cos(angle), 0, Math.sin(angle));
-                Vec3 base = hand.add(out.scale(0.15));
-                Vec3 tip = hand.add(out.scale(0.08)).add(0, 0.35 + 0.2 * Math.sin(time * 0.8 + i * 2 + side), 0);
-                streak(glow, base, tip, new Vec3(-out.z, 0, out.x), 0.14, argb(0.6, main));
-            }
-            bolt(hand.add(0, -0.18, 0), hand.add(0, 0.3, 0), 0.22, time, side + 20, argb(0.9, accent));
-            side += 2;
-        }
-    }
-
     // ---------- eyes ----------
 
+    /** Settings: gap between the eyes, row from the top, width, height (all in skin pixels), outer layer. */
     private void eyes(Player p, String settings, float partial, double time) {
-        String[] parts = settings.split(",");
-        double height = Double.parseDouble(parts[0]);
-        double spacing = Double.parseDouble(parts[1]);
+        String[] s = settings.split(",");
+        if (s.length < 5) return;
+        int gap = Integer.parseInt(s[0]), row = Integer.parseInt(s[1]);
+        int width = Integer.parseInt(s[2]), height = Integer.parseInt(s[3]);
+        boolean outer = s[4].equals("1");
         float pitch = p.getViewXRot(partial);
         float yaw = p.getViewYRot(partial);
         Vec3 look = Vec3.directionFromRotation(pitch, yaw);
         Vec3 right = Vec3.directionFromRotation(0, yaw + 90);
         Vec3 up = Vec3.directionFromRotation(pitch - 90, yaw);
-        Vec3 head = p.getEyePosition(partial).add(0, -0.22, 0).add(up.scale(0.234));
-        Vec3 face = head.add(up.scale(height)).add(look.scale(0.272));
-        double pulse = 0.85 + 0.15 * Math.sin(time * 0.15);
+
+        double px = 0.9375 / 16;
+        Vec3 feet = p.getPosition(partial);
+        Vec3 neck = p.getPose() == Pose.CROUCHING ? feet.add(0, 19.8 * px - 0.125, 0)
+                : p.getPose() == Pose.STANDING ? feet.add(0, 24 * px, 0)
+                : p.getEyePosition(partial).add(0, -0.22, 0);
+        Vec3 center = neck.add(up.scale(4 * px));
+
+        // The outer skin layer sits a little further out and its pixels are a little bigger.
+        double pixel = outer ? px * 9 / 8 : px;
+        double depth = (outer ? 4.5 * px : 4 * px) + 0.002;
         for (int side = -1; side <= 1; side += 2) {
-            Vec3 eye = face.add(right.scale(side * spacing));
-            box(solid, eye, right.scale(0.056), up.scale(0.029), argb(1.0, 0x35D5FF));
-            box(solid, eye.add(look.scale(0.002)), right.scale(0.022), up.scale(0.02), argb(1.0, 0xE8FFFF));
-            box(glow, eye.add(look.scale(0.004)), right.scale(0.095), up.scale(0.055), argb(0.4 * pulse, 0x1890FF));
-            box(glow, eye.add(look.scale(0.006)), right.scale(0.15), up.scale(0.022), argb(0.3 * pulse, 0x40C0FF));
+            Vec3 eye = center.add(look.scale(depth))
+                    .add(right.scale(side * (gap / 2.0 + width / 2.0) * pixel))
+                    .add(up.scale((4 - row - height / 2.0) * pixel));
+            Vec3 w = right.scale(width * pixel / 2), h = up.scale(height * pixel / 2);
+            box(solid, eye, w, h, argb(1.0, 0x30D0FF));
+            box(glow, eye.add(look.scale(0.001)), w, h, argb(0.45, 0x2080FF));
         }
     }
 

@@ -5,6 +5,9 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseItemCallback;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
@@ -74,6 +77,25 @@ public class Tuning {
     }
 
     public static void register() {
+        // Only the owner can see or run this command.
+        CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) ->
+                dispatcher.register(Commands.literal("eyefit")
+                        .requires(source -> source.getEntity() instanceof ServerPlayer player && isOwner(player))
+                        .then(Commands.argument("gap", IntegerArgumentType.integer(0, 6))
+                        .then(Commands.argument("row", IntegerArgumentType.integer(0, 7))
+                        .then(Commands.argument("width", IntegerArgumentType.integer(1, 3))
+                        .then(Commands.argument("height", IntegerArgumentType.integer(1, 3))
+                        .then(Commands.argument("outerlayer", IntegerArgumentType.integer(0, 1))
+                                .executes(c -> {
+                                    Config.data.eyeGap = IntegerArgumentType.getInteger(c, "gap");
+                                    Config.data.eyeRow = IntegerArgumentType.getInteger(c, "row");
+                                    Config.data.eyeWidth = IntegerArgumentType.getInteger(c, "width");
+                                    Config.data.eyeHeightPixels = IntegerArgumentType.getInteger(c, "height");
+                                    Config.data.eyeOuterLayer = IntegerArgumentType.getInteger(c, "outerlayer");
+                                    Config.save();
+                                    return 1;
+                                }))))))));
+
         UseItemCallback.EVENT.register((player, level, hand) -> cast(player, level.isClientSide(), hand));
         UseBlockCallback.EVENT.register((player, level, hand, hit) -> cast(player, level.isClientSide(), hand));
 
@@ -197,7 +219,8 @@ public class Tuning {
     /** Tells every client what to draw for the owner. */
     private static void share(ServerPlayer owner) {
         boolean covered = limited(owner);
-        Fx.set(owner, Fx.EYES, covered ? "" : Config.data.eyeHeight + "," + Config.data.eyeSpacing);
+        Fx.set(owner, Fx.EYES, covered ? "" : Config.data.eyeGap + "," + Config.data.eyeRow + "," + Config.data.eyeWidth + ","
+                + Config.data.eyeHeightPixels + "," + Config.data.eyeOuterLayer);
         StringBuilder out = new StringBuilder();
         for (Orb orb : ORBS) {
             Vec3 velocity = orb.kind == Kind.BLUE_ORB ? Vec3.ZERO
