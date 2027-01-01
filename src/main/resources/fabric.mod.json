@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "extras",
+  "version": "1.0.0",
+  "name": "Server Extras",
+  "description": "Quality of life features and auras.",
+  "environment": "*",
+  "entrypoints": { "main": ["com.extras.Extras"] },
+  "depends": { "fabricloader": ">=0.19.5", "minecraft": "~26.3", "java": ">=25", "fabric-api": "*" }
+}
