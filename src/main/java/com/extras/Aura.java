@@ -15,7 +15,8 @@ import java.util.Map;
 /** /aura: every player picks a style and then tunes it. Saved as style,color,color2,size,speed,sparks,ring. */
 public class Aura {
     private static final List<String> STYLES =
-            List.of("off", "saiyan", "kaioken", "blue", "cursed", "shadow", "sakura", "cubes");
+            List.of("off", "saiyan", "kaioken", "blue", "cursed", "shadow", "sakura", "cubes",
+                    "lightning", "frost", "galaxy", "water", "halo", "wings");
     private static final Map<String, String> COLORS = Map.ofEntries(
             Map.entry("red", "E0201A"), Map.entry("orange", "FF7A10"), Map.entry("gold", "FFC400"),
             Map.entry("green", "20D050"), Map.entry("aqua", "20E0D0"), Map.entry("blue", "1560FF"),

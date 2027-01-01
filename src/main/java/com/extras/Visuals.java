@@ -217,6 +217,12 @@ public class Visuals implements ClientModInitializer {
             case "cursed" -> new int[]{0x30C8FF, 0xC8F4FF};
             case "shadow" -> new int[]{0x12001C, 0x7A20C0};
             case "sakura" -> new int[]{0xFF8FBC, 0xFFE0EC};
+            case "lightning" -> new int[]{0x50A0FF, 0xF0FAFF};
+            case "frost" -> new int[]{0x80D8FF, 0xFFFFFF};
+            case "galaxy" -> new int[]{0x6A30D0, 0xFFE8A0};
+            case "water" -> new int[]{0x1880E0, 0xA0F0FF};
+            case "halo" -> new int[]{0xFFD860, 0xFFFFF0};
+            case "wings" -> new int[]{0xE02020, 0xFFA040};
             default -> new int[]{0x9B30FF, 0xF4E4FF};
         };
         int main = pick(s[1], base[0]);
@@ -255,6 +261,12 @@ public class Visuals implements ClientModInitializer {
             case "shadow" -> { shell(body, accent, 0.05, size); wisps(solid, body, main, main, 0.3, size, t * 0.7, 5); }
             case "sakura" -> { shell(body, main, 0.05, size); petals(body, t, main, accent, size); }
             case "cubes" -> { shell(body, main, 0.05, size); cubes(body, t, main, accent, size); }
+            case "lightning" -> { shell(body, main, 0.08, size); arcs(body, t, main, accent, size); }
+            case "frost" -> { shell(body, accent, 0.06, size); frost(body, feet, t, main, accent, size); }
+            case "galaxy" -> { shell(body, main, 0.1, size); galaxy(feet, t, main, accent, size, self); }
+            case "water" -> { shell(body, main, 0.08, size); water(feet, t, main, accent, size, self); }
+            case "halo" -> { shell(body, main, 0.04, size); halo(t, main, accent, size); }
+            case "wings" -> { shell(body, main, 0.05, size); wings(t, main, accent, size); }
             default -> { }
         }
         if (s[6].equals("on")) {
@@ -337,9 +349,14 @@ public class Visuals implements ClientModInitializer {
     /** One box of the player model: centre plus its three half-size axes. */
     private record Part(Vec3 c, Vec3 x, Vec3 y, Vec3 z) { }
 
+    private Part torso, head;
+    private final List<Vec3> hands = new ArrayList<>();
+
     /** Boxes that follow the head, torso, arms and legs in whatever pose the player is in. */
     private List<Part> body(Player p, float partial, boolean self) {
         List<Part> parts = new ArrayList<>();
+        torso = head = null;
+        hands.clear();
         Pose pose = p.getPose();
         double px = 0.9375 / 16;
         float pitch = p.getViewXRot(partial);
@@ -366,13 +383,15 @@ public class Visuals implements ClientModInitializer {
 
         boolean crouch = pose == Pose.CROUCHING;
         boolean riding = p.isPassenger();
-        Vec3 hip = feet.add(0, 12 * px, 0);
+        // A sneaking player model is drawn 2/16 of a block lower, with the legs set back.
+        if (crouch) feet = feet.add(0, -0.125, 0);
+        Vec3 hip = feet.add(0, (crouch ? 11.8 : 12) * px, 0);
         if (crouch) hip = hip.subtract(front.scale(4 * px));
         // Crouching tips the torso forwards.
         double lean = crouch ? 0.5 : 0;
         Vec3 spine = Y.scale(Math.cos(lean)).add(front.scale(Math.sin(lean)));
         Vec3 chest = front.scale(Math.cos(lean)).subtract(Y.scale(Math.sin(lean)));
-        Vec3 neck = hip.add(spine.scale(12 * px));
+        Vec3 neck = feet.add(0, (crouch ? 20.8 : 24) * px, 0);
 
         double phase = p.walkAnimation.position(partial) * 0.6662;
         double amount = Math.min(1, p.walkAnimation.speed(partial));
@@ -382,8 +401,8 @@ public class Visuals implements ClientModInitializer {
             double leg = riding ? 1.4 : Math.cos(phase + (side > 0 ? 0 : Math.PI)) * 1.2 * amount;
             parts.add(limb(hip.add(right.scale(side * 2 * px)), right, front, leg, 2 * px, px));
         }
-        parts.add(new Part(hip.add(spine.scale(6 * px)), right.scale(4 * px), spine.scale(6 * px), chest.scale(2 * px)));
-        if (self) return parts; // keep your own view clear
+        torso = new Part(neck.subtract(spine.scale(6 * px)), right.scale(4 * px), spine.scale(6 * px), chest.scale(2 * px));
+        parts.add(torso);
 
         for (int side = -1; side <= 1; side += 2) {
             double arm = Math.cos(phase + (side > 0 ? Math.PI : 0)) * amount;
@@ -391,12 +410,20 @@ public class Visuals implements ClientModInitializer {
             ItemStack held = mainArm ? p.getMainHandItem() : p.getOffhandItem();
             if (!held.isEmpty()) arm = arm * 0.5 + 0.31;
             if (mainArm) arm += attack * 1.4;
-            Vec3 shoulder = neck.subtract(spine.scale(2 * px)).add(right.scale(side * 6 * px));
-            parts.add(limb(shoulder, right, front, arm, 2 * px, px));
+            if (crouch) arm -= 0.4;
+            Vec3 pivot = feet.add(0, (crouch ? 18.8 : 22) * px, 0).add(right.scale(side * 5 * px));
+            Vec3 down = Y.scale(-Math.cos(arm)).add(front.scale(Math.sin(arm)));
+            Vec3 depth = front.scale(Math.cos(arm)).add(Y.scale(Math.sin(arm)));
+            Vec3 middle = pivot.add(right.scale(side * px)).add(down.scale(4 * px));
+            hands.add(middle.add(down.scale(5 * px)));
+            if (!self) parts.add(new Part(middle, right.scale(2 * px), down.scale(6 * px), depth.scale(2 * px)));
         }
+        if (self) return parts; // keep your own view clear
         // The head turns and tilts around the neck.
-        parts.add(new Part(neck.add(headUp.scale(4 * px)), headRight.scale(4 * px), headUp.scale(4 * px),
-                look.scale(4 * px)));
+        Vec3 headBase = feet.add(0, (crouch ? 19.8 : 24) * px, 0);
+        head = new Part(headBase.add(headUp.scale(4 * px)), headRight.scale(4 * px), headUp.scale(4 * px),
+                look.scale(4 * px));
+        parts.add(head);
         return parts;
     }
 
@@ -405,6 +432,108 @@ public class Visuals implements ClientModInitializer {
         Vec3 down = Y.scale(-Math.cos(swing)).add(front.scale(Math.sin(swing)));
         Vec3 depth = front.scale(Math.cos(swing)).add(Y.scale(Math.sin(swing)));
         return new Part(joint.add(down.scale(6 * px)), right.scale(half), down.scale(6 * px), depth.scale(half));
+    }
+
+    /** Electricity crawling over the skin. */
+    private void arcs(List<Part> body, double time, int main, int accent, double size) {
+        int frame = (int) (time / 2);
+        int n = 0;
+        for (Part part : body) {
+            n++;
+            for (int i = 0; i < 2; i++) {
+                Vec3 from = skin(part, i + frame, n);
+                Vec3 to = skin(part, i + frame + 5, n + 3);
+                bolt(from, to, 0.09 * size, time, n * 7 + i, argb(0.95, i == 0 ? accent : main));
+            }
+        }
+    }
+
+    /** Ice crystals around the body and snow drifting down. */
+    private void frost(List<Part> body, Vec3 feet, double time, int main, int accent, double size) {
+        int n = 0;
+        for (Part part : body) {
+            n++;
+            for (int i = 0; i < 4; i++) {
+                Vec3 base = skin(part, i, n);
+                Vec3 out = unit(base.subtract(part.c), Y);
+                double length = (0.12 + 0.05 * Math.sin(time * 0.15 + i + n)) * size;
+                streak(solid, base, base.add(out.scale(length)), unit(out.cross(Y), X), 0.07, argb(0.85, main));
+                double fall = (time * 0.012 + Math.abs(noise(i, n, 3))) % 1.0;
+                Vec3 flake = base.add(out.scale(0.3 * size)).add(0, 0.4 - fall * 0.8, 0);
+                cube(solid, flake, 0.016 * size, time * 0.1 + i, argb(0.9 * (1 - fall), accent));
+            }
+        }
+    }
+
+    /** Stars on tilted orbits. */
+    private void galaxy(Vec3 feet, double time, int main, int accent, double size, boolean self) {
+        Vec3 center = feet.add(0, self ? 0.4 : 1.0, 0);
+        for (int i = 0; i < 36; i++) {
+            int lane = i % 3;
+            double a = time * (0.05 + lane * 0.015) + i * 0.52;
+            double r = (0.6 + lane * 0.18) * size;
+            double tilt = (lane - 1) * 0.6;
+            Vec3 star = center.add(Math.cos(a) * r, Math.sin(a) * r * Math.sin(tilt), Math.sin(a) * r * Math.cos(tilt));
+            double twinkle = 0.6 + 0.4 * Math.sin(time * 0.4 + i);
+            cube(solid, star, 0.018, a, argb(1.0, i % 4 == 0 ? accent : main));
+            cube(glow, star, 0.05 * twinkle, a, argb(0.35, i % 4 == 0 ? accent : main));
+        }
+    }
+
+    /** Two ribbons of water spiralling up, with bubbles. */
+    private void water(Vec3 feet, double time, int main, int accent, double size, boolean self) {
+        double top = self ? 0.8 : 2.0;
+        for (int strand = 0; strand < 2; strand++) {
+            for (int i = 0; i < 40; i++) {
+                double h = i / 40.0;
+                double a = time * 0.12 + h * 9 + strand * Math.PI;
+                double next = a + 9 / 40.0;
+                double r = (0.65 - h * 0.15) * size;
+                Vec3 from = feet.add(Math.cos(a) * r, h * top, Math.sin(a) * r);
+                Vec3 to = feet.add(Math.cos(next) * r, (h + 1 / 40.0) * top, Math.sin(next) * r);
+                Vec3 half = Y.scale(0.07 * Math.sin(Math.PI * h) + 0.01);
+                int color = argb(0.55, i % 5 == 0 ? accent : main);
+                glow.add(new Quad(from.subtract(half), from.add(half), to.add(half), to.subtract(half), color, color));
+            }
+        }
+        for (int i = 0; i < 10; i++) {
+            double rise = (time * 0.02 + i / 10.0) % 1.0;
+            Vec3 c = feet.add(Math.cos(i * 2.399) * 0.5, rise * top, Math.sin(i * 2.399) * 0.5);
+            sphere(glow, c, 0.035 * size, argb(0.5 * (1 - rise), accent));
+        }
+    }
+
+    /** A turning ring of light over the head, tilting with it. */
+    private void halo(double time, int main, int accent, double size) {
+        if (head == null) return;
+        Vec3 up = head.y.normalize(), x = head.x.normalize(), z = head.z.normalize();
+        Vec3 center = head.c.add(up.scale(0.42 + 0.02 * Math.sin(time * 0.1)));
+        ring(solid, center, x, z, 0.24 * size, 0.035, argb(1.0, main));
+        ring(glow, center, x, z, 0.21 * size, 0.1, argb(0.5, accent));
+        for (int i = 0; i < 8; i++) {
+            double a = time * 0.06 + Math.PI * i / 4;
+            Vec3 dir = x.scale(Math.cos(a)).add(z.scale(Math.sin(a)));
+            streak(glow, center.add(dir.scale(0.27 * size)), center.add(dir.scale(0.42 * size)), up, 0.05,
+                    argb(0.8, main));
+        }
+    }
+
+    /** Wings of energy that grow out of your back and flap. */
+    private void wings(double time, int main, int accent, double size) {
+        if (torso == null) return;
+        Vec3 up = torso.y.normalize(), right = torso.x.normalize(), front = torso.z.normalize();
+        Vec3 root = torso.c.add(up.scale(0.18)).subtract(front.scale(0.16));
+        double flap = 0.35 + 0.3 * Math.sin(time * 0.12);
+        for (int side = -1; side <= 1; side += 2) {
+            Vec3 out = right.scale(side * Math.cos(flap)).subtract(front.scale(Math.sin(flap)));
+            for (int i = 0; i < 7; i++) {
+                double f = i / 6.0;
+                Vec3 bone = root.add(out.scale((0.15 + f * 0.85) * size)).add(up.scale(Math.sin(f * 2.4) * 0.45 * size));
+                Vec3 tip = bone.add(out.scale(0.25 * size)).add(up.scale(-(0.35 + 0.3 * Math.sin(f * 3.1)) * size));
+                streak(glow, bone, tip, out, 0.22 * size, argb(0.65, main));
+                streak(glow, bone, bone.lerp(tip, 0.55), out, 0.1 * size, argb(0.8, accent));
+            }
+        }
     }
 
     /** A thin glow wrapped right around the body. */
@@ -548,9 +677,8 @@ public class Visuals implements ClientModInitializer {
     }
 
     private void cursed(Player p, Vec3 feet, float partial, double time, int main, int accent) {
-        double yaw = Math.toRadians(p.yBodyRot);
-        for (int side = -1; side <= 1; side += 2) {
-            Vec3 hand = feet.add(Math.cos(yaw) * 0.38 * side, p.isCrouching() ? 0.6 : 0.75, Math.sin(yaw) * 0.38 * side);
+        int side = -1;
+        for (Vec3 hand : hands) {
             sphere(solid, hand, 0.15 + 0.02 * Math.sin(time * 0.9), argb(0.35, main));
             sphere(glow, hand, 0.22 + 0.03 * Math.sin(time * 0.7 + side), argb(0.18, main));
             for (int i = 0; i < 7; i++) {
@@ -561,6 +689,7 @@ public class Visuals implements ClientModInitializer {
                 streak(glow, base, tip, new Vec3(-out.z, 0, out.x), 0.14, argb(0.6, main));
             }
             bolt(hand.add(0, -0.18, 0), hand.add(0, 0.3, 0), 0.22, time, side + 20, argb(0.9, accent));
+            side += 2;
         }
     }
 
