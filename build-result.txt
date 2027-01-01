@@ -1,10 +1,4 @@
 status: failure
-/home/runner/work/server-extras/server-extras/src/main/java/com/extras/QoL.java:160: error: no suitable method found for drop(ItemStack,boolean)
-                if (!inventory.add(rest)) player.drop(rest, false);
-                                                ^
-    method ServerPlayer.drop(ItemStack,boolean,Prediction) is not applicable
-      (actual and formal argument lists differ in length)
---
 /home/runner/work/server-extras/server-extras/src/main/java/com/extras/Tuning.java:192: error: cannot find symbol
         entity.hurtMarked = true;
               ^
@@ -14,23 +8,11 @@ status: failure
 * What went wrong:
 Execution failed for task ':compileJava' (registered by plugin class 'org.gradle.api.plugins.JavaBasePlugin').
 > Compilation failed; see the compiler output below.
-  /home/runner/work/server-extras/server-extras/src/main/java/com/extras/QoL.java:160: error: no suitable method found for drop(ItemStack,boolean)
-                  if (!inventory.add(rest)) player.drop(rest, false);
-                                                  ^
-      method ServerPlayer.drop(ItemStack,boolean,Prediction) is not applicable
-        (actual and formal argument lists differ in length)
---
   /home/runner/work/server-extras/server-extras/src/main/java/com/extras/Tuning.java:192: error: cannot find symbol
           entity.hurtMarked = true;
                 ^
     symbol:   variable hurtMarked
     location: variable entity of type Entity
---
-/home/runner/work/server-extras/server-extras/src/main/java/com/extras/QoL.java:160: error: no suitable method found for drop(ItemStack,boolean)
-                if (!inventory.add(rest)) player.drop(rest, false);
-                                                ^
-    method ServerPlayer.drop(ItemStack,boolean,Prediction) is not applicable
-      (actual and formal argument lists differ in length)
 --
 /home/runner/work/server-extras/server-extras/src/main/java/com/extras/Tuning.java:192: error: cannot find symbol
         entity.hurtMarked = true;
@@ -38,5 +20,5 @@ Execution failed for task ':compileJava' (registered by plugin class 'org.gradle
   symbol:   variable hurtMarked
   location: variable entity of type Entity
 --
-BUILD FAILED in 17s
+BUILD FAILED in 13s
 1 actionable task: 1 executed
