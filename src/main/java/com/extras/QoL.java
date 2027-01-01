@@ -157,7 +157,7 @@ public class QoL {
             inventory.setItem(i, new ItemStack(Items.DEBUG_STICK));
             if (extra > 0) {
                 ItemStack rest = new ItemStack(Items.STICK, extra);
-                if (!inventory.add(rest)) player.drop(rest, false);
+                if (!inventory.add(rest)) Block.popResource((ServerLevel) player.level(), player.blockPosition(), rest);
             }
         }
     }
