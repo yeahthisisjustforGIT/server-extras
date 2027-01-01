@@ -1,24 +1,4 @@
-status: failure
-/home/runner/work/server-extras/server-extras/src/main/java/com/extras/Visuals.java:379: error: cannot find symbol
-        double attack = Math.sin(Math.sqrt(p.getAttackAnim(partial)) * Math.PI);
-                                            ^
-  symbol:   method getAttackAnim(float)
-  location: variable p of type Player
---
-* What went wrong:
-Execution failed for task ':compileJava' (registered by plugin class 'org.gradle.api.plugins.JavaBasePlugin').
-> Compilation failed; see the compiler output below.
-  /home/runner/work/server-extras/server-extras/src/main/java/com/extras/Visuals.java:379: error: cannot find symbol
-          double attack = Math.sin(Math.sqrt(p.getAttackAnim(partial)) * Math.PI);
-                                              ^
-    symbol:   method getAttackAnim(float)
-    location: variable p of type Player
---
-/home/runner/work/server-extras/server-extras/src/main/java/com/extras/Visuals.java:379: error: cannot find symbol
-        double attack = Math.sin(Math.sqrt(p.getAttackAnim(partial)) * Math.PI);
-                                            ^
-  symbol:   method getAttackAnim(float)
-  location: variable p of type Player
---
-BUILD FAILED in 10s
-1 actionable task: 1 executed
+status: success
+BUILD SUCCESSFUL in 11s
+4 actionable tasks: 4 executed
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.6.0/userguide/configuration_cache_enabling.html
