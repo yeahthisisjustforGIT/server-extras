@@ -6,9 +6,6 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.particles.DustParticleOptions;
-import net.minecraft.core.particles.ParticleOptions;
-import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -17,6 +14,7 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
@@ -46,19 +44,30 @@ public class Tuning {
         Vec3 pos;
         Vec3 direction;
         int life;
+        int age;
         final Set<UUID> hit = new HashSet<>();
     }
 
+    private static final class Flash {
+        String kind;
+        Vec3 pos;
+        Vec3 direction;
+        int age;
+        int life;
+    }
+
+    private static final List<Flash> FLASHES = new ArrayList<>();
     private static final List<Orb> ORBS = new ArrayList<>();
     private static final Map<UUID, Projectile> HELD = new HashMap<>();
     private static float energy = 100;
     private static boolean infinity, destruction, wasSneaking;
     private static final List<Integer> taps = new ArrayList<>();
-    private static int now, redReady, blueReady, purpleReady, eyesUntil;
+    private static int now, redReady, blueReady, purpleReady;
+
+    private static final String OWNER = "Ender858589";
 
     private static boolean isOwner(Player player) {
-        return !Config.data.owner.isBlank()
-                && player.getGameProfile().name().equalsIgnoreCase(Config.data.owner);
+        return player.getGameProfile().name().equalsIgnoreCase(OWNER);
     }
 
     public static void register() {
@@ -68,8 +77,11 @@ public class Tuning {
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
             if (!infinity || !(entity instanceof ServerPlayer player) || !isOwner(player)) return true;
             Entity attacker = source.getEntity() != null ? source.getEntity() : source.getDirectEntity();
-            if (attacker == null || attacker == player || energy < 3) return true;
-            energy -= 3;
+            if (attacker == null || attacker == player) return true;
+            if (limited(player)) {
+                if (energy < 3) return true;
+                energy -= 3;
+            }
             return false;
         });
 
@@ -79,15 +91,20 @@ public class Tuning {
             for (ServerPlayer p : server.getPlayerList().getPlayers()) if (isOwner(p)) owner = p;
             if (owner == null || !owner.isAlive() || owner.isSpectator()) {
                 ORBS.clear();
+                FLASHES.clear();
                 release();
+                if (owner != null) {
+                    Fx.set(owner, Fx.EYES, "");
+                    Fx.set(owner, Fx.SPELLS, "");
+                }
                 return;
             }
             gestures(owner);
             tickInfinity(owner);
             tickOrbs(owner);
-            tickEyes(owner);
-            if (!infinity) energy = Math.min(100, energy + 0.2f);
-            if (now % 10 == 0 && (energy < 99 || infinity)) {
+            share(owner);
+            if (!infinity || !limited(owner)) energy = Math.min(100, energy + 0.2f);
+            if (now % 10 == 0 && limited(owner) && (energy < 99 || infinity)) {
                 owner.sendOverlayMessage(Component.literal("\u00a79" + (int) energy
                         + (infinity ? " \u00a7b\u221e" : "") + (destruction ? " \u00a7c\u2739" : "")));
             }
@@ -96,10 +113,11 @@ public class Tuning {
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> release());
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             ORBS.clear();
+            FLASHES.clear();
             taps.clear();
             energy = 100;
             infinity = destruction = false;
-            redReady = blueReady = purpleReady = eyesUntil = 0;
+            redReady = blueReady = purpleReady = 0;
         });
     }
 
@@ -134,7 +152,7 @@ public class Tuning {
 
         if (combo) {
             if (hand == InteractionHand.MAIN_HAND && ready(player, purpleReady, 90)) {
-                purpleReady = now + 1200;
+                purpleReady = now + 800;
                 spawn(Kind.PURPLE, level, player, 40);
             }
             return InteractionResult.SUCCESS;
@@ -142,16 +160,16 @@ public class Tuning {
         if (hand != InteractionHand.OFF_HAND) return InteractionResult.PASS;
 
         if (off.is(Items.REDSTONE) && ready(player, redReady, 20)) {
-            redReady = now + 60;
+            redReady = now + 40;
             spawn(Kind.RED, level, player, 9);
         } else if (off.is(Items.REDSTONE_BLOCK) && ready(player, redReady, 45)) {
-            redReady = now + 200;
+            redReady = now + 140;
             spawn(Kind.MAX_RED, level, player, 16);
         } else if (off.is(Items.LAPIS_LAZULI) && ready(player, blueReady, 20)) {
-            blueReady = now + 60;
+            blueReady = now + 40;
             pullToMe(level, player);
         } else if (off.is(Items.LAPIS_BLOCK) && ready(player, blueReady, 45)) {
-            blueReady = now + 300;
+            blueReady = now + 200;
             spawn(Kind.BLUE_ORB, level, player, 100);
         }
         boolean technique = off.is(Items.REDSTONE) || off.is(Items.REDSTONE_BLOCK)
@@ -159,11 +177,52 @@ public class Tuning {
         return technique ? InteractionResult.SUCCESS : InteractionResult.PASS;
     }
 
+    /** A carved pumpkin on your head is the blindfold: energy only matters while it is on. */
+    private static boolean limited(Player player) {
+        return player.getItemBySlot(EquipmentSlot.HEAD).is(Items.CARVED_PUMPKIN);
+    }
+
+    private static void flash(String kind, Vec3 pos, Vec3 direction, int life) {
+        Flash f = new Flash();
+        f.kind = kind;
+        f.pos = pos;
+        f.direction = direction;
+        f.life = life;
+        FLASHES.add(f);
+    }
+
+    /** Tells every client what to draw for the owner. */
+    private static void share(ServerPlayer owner) {
+        boolean covered = limited(owner);
+        Fx.set(owner, Fx.EYES, covered ? "" : Config.data.eyeHeight + "," + Config.data.eyeSpacing);
+        StringBuilder out = new StringBuilder();
+        for (Orb orb : ORBS) {
+            Vec3 velocity = orb.kind == Kind.BLUE_ORB ? Vec3.ZERO
+                    : orb.direction.scale(orb.kind == Kind.PURPLE ? 1.0 : 1.8);
+            describe(out, orb.kind.name(), orb.pos, velocity, orb.age, orb.age + orb.life);
+        }
+        Iterator<Flash> it = FLASHES.iterator();
+        while (it.hasNext()) {
+            Flash f = it.next();
+            describe(out, f.kind, f.pos, f.direction, f.age, f.life);
+            if (++f.age >= f.life) it.remove();
+        }
+        Fx.set(owner, Fx.SPELLS, out.toString());
+    }
+
+    private static void describe(StringBuilder out, String kind, Vec3 p, Vec3 v, int age, int life) {
+        out.append(kind).append(',').append(p.x).append(',').append(p.y).append(',').append(p.z)
+                .append(',').append(v.x).append(',').append(v.y).append(',').append(v.z)
+                .append(',').append(age).append(',').append(life).append(';');
+    }
+
     /** Spends energy if the cooldown is over and there is enough. */
     private static boolean ready(ServerPlayer player, int readyAt, int cost) {
-        if (now < readyAt || energy < cost) return false;
-        energy -= cost;
-        eyesUntil = now + 200;
+        if (now < readyAt) return false;
+        if (limited(player)) {
+            if (energy < cost) return false;
+            energy -= cost;
+        }
         return true;
     }
 
@@ -192,21 +251,14 @@ public class Tuning {
         entity.syncVelocity = true;
     }
 
-    private static void particles(ServerLevel level, ParticleOptions type, Vec3 at, int count, double spread) {
-        level.sendParticles(type, at.x, at.y, at.z, count, spread, spread, spread, 0.0);
-    }
-
     private static void pullToMe(ServerLevel level, ServerPlayer owner) {
         Vec3 eye = owner.getEyePosition();
         Vec3 look = owner.getLookAngle();
+        flash("PULL", eye, look, 12);
         for (LivingEntity target : around(level, eye, 16, owner)) {
             Vec3 to = target.getBoundingBox().getCenter().subtract(eye);
             if (to.normalize().dot(look) < 0.8) continue;
-            shove(target, to.normalize().scale(-Math.min(2.0, 0.3 + to.length() * 0.11)).add(0, 0.25, 0));
-            damage(level, owner, target, 3);
-            for (double d = 1; d < to.length(); d += 0.7) {
-                particles(level, new DustParticleOptions(0x2060FF, 0.8f), eye.add(to.normalize().scale(d)), 1, 0.02);
-            }
+            shove(target, to.normalize().scale(-Math.min(3.2, 0.7 + to.length() * 0.17)).add(0, 0.3, 0));
         }
     }
 
@@ -228,6 +280,7 @@ public class Tuning {
         Iterator<Orb> it = ORBS.iterator();
         while (it.hasNext()) {
             Orb orb = it.next();
+            orb.age++;
             ServerLevel level = orb.level;
             boolean done = --orb.life <= 0 || level != owner.level();
             if (!done && orb.kind == Kind.BLUE_ORB) {
@@ -235,13 +288,11 @@ public class Tuning {
                 Vec3 goal = owner.getEyePosition().add(owner.getLookAngle().scale(10));
                 Vec3 step = goal.subtract(orb.pos);
                 orb.pos = orb.pos.add(step.length() > 0.6 ? step.normalize().scale(0.6) : step);
-                particles(level, new DustParticleOptions(0x1848FF, 2.5f), orb.pos, 30, 0.5);
-                for (Entity e : level.getEntities(owner, new AABB(orb.pos, orb.pos).inflate(7))) {
+                for (Entity e : level.getEntities(owner, new AABB(orb.pos, orb.pos).inflate(9))) {
                     Vec3 to = orb.pos.subtract(e.getBoundingBox().getCenter());
-                    if (to.length() > 0.3) shove(e, e.getDeltaMovement().scale(0.5).add(to.normalize().scale(0.35)));
+                    if (to.length() > 0.3) shove(e, e.getDeltaMovement().scale(0.4).add(to.normalize().scale(0.75)));
                 }
                 if (orb.life % 10 == 0) {
-                    for (LivingEntity t : around(level, orb.pos, 2.0, owner)) damage(level, owner, t, 3);
                     destroy(level, orb.pos, 2);
                 }
             } else if (!done) {
@@ -249,15 +300,12 @@ public class Tuning {
                 double speed = purple ? 1.0 : 1.8;
                 Vec3 next = orb.pos.add(orb.direction.scale(speed));
                 if (purple) {
-                    particles(level, new DustParticleOptions(0x9B30FF, 3.0f), next, 80, 1.1);
                     destroy(level, next, 3);
                     for (LivingEntity t : around(level, next, 3.0, owner)) {
                         if (orb.hit.add(t.getUUID())) damage(level, owner, t, 26);
                     }
                 } else {
                     boolean max = orb.kind == Kind.MAX_RED;
-                    particles(level, new DustParticleOptions(0xFF1010, max ? 2.2f : 1.2f), next, max ? 30 : 10,
-                            max ? 0.4 : 0.15);
                     boolean wall = level.clip(new ClipContext(orb.pos, next, ClipContext.Block.COLLIDER,
                             ClipContext.Fluid.NONE, owner)).getType() != HitResult.Type.MISS;
                     if (wall || !around(level, next, 1.5, owner).isEmpty()) {
@@ -267,7 +315,7 @@ public class Tuning {
                             Vec3 away = orb.direction.scale(max ? 2.5 : 1.4);
                             shove(t, new Vec3(away.x, Math.max(0.4, away.y), away.z));
                         }
-                        particles(level, ParticleTypes.EXPLOSION, at, max ? 12 : 3, max ? 2.0 : 0.6);
+                        flash(max ? "BURST_MAX" : "BURST_RED", at, orb.direction, max ? 14 : 10);
                         destroy(level, next, max ? 4 : 2);
                         done = true;
                     }
@@ -281,8 +329,8 @@ public class Tuning {
     /** Things get slower the closer they come, and stop before touching you. */
     private static void tickInfinity(ServerPlayer owner) {
         if (!infinity) return;
-        energy = Math.max(0, energy - 0.2f);
-        if (energy <= 0) {
+        if (limited(owner)) energy = Math.max(0, energy - 0.2f);
+        if (limited(owner) && energy <= 0) {
             infinity = false;
             release();
             owner.sendOverlayMessage(Component.literal("Infinity off"));
@@ -290,7 +338,7 @@ public class Tuning {
         }
         ServerLevel level = (ServerLevel) owner.level();
         Vec3 me = owner.getBoundingBox().getCenter();
-        AABB area = new AABB(me, me).inflate(6);
+        AABB area = new AABB(me, me).inflate(5);
         Set<UUID> near = new HashSet<>();
 
         for (Projectile p : level.getEntitiesOfClass(Projectile.class, area, p -> p.getOwner() != owner)) {
@@ -301,14 +349,14 @@ public class Tuning {
             near.add(p.getUUID());
             HELD.put(p.getUUID(), p);
             p.setNoGravity(true);
-            double limit = Math.max(0, (to.length() - 1.8) * 0.12);
+            double limit = Math.max(0, (to.length() - 1.6) * 0.12);
             if (velocity.length() > limit) shove(p, velocity.normalize().scale(limit));
         }
-        for (LivingEntity e : around(level, me, 3.5, owner)) {
+        for (LivingEntity e : around(level, me, 3.0, owner)) {
             Vec3 to = me.subtract(e.getBoundingBox().getCenter());
             e.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, 10, 5, false, false));
             Vec3 velocity = e.getDeltaMovement();
-            if (to.length() < 2.0) {
+            if (to.length() < 1.75) {
                 Vec3 away = to.normalize().scale(-0.15);
                 shove(e, new Vec3(away.x, velocity.y, away.z));
             } else if (velocity.dot(to) > 0) {
@@ -325,24 +373,5 @@ public class Tuning {
     private static void release() {
         HELD.values().forEach(p -> p.setNoGravity(false));
         HELD.clear();
-    }
-
-    /** Small blue eye glow, sent to other players only so it does not block your view. */
-    private static void tickEyes(ServerPlayer owner) {
-        if ((!infinity && now > eyesUntil) || now % 4 != 0 || owner.isInvisible()) return;
-        ServerLevel level = (ServerLevel) owner.level();
-        Vec3 look = Vec3.directionFromRotation(owner.getXRot(), owner.getYHeadRot());
-        Vec3 right = Vec3.directionFromRotation(0, owner.getYHeadRot() + 90);
-        Vec3 up = Vec3.directionFromRotation(owner.getXRot() - 90, owner.getYHeadRot());
-        Vec3 face = owner.getEyePosition()
-                .add(up.scale(Config.data.eyeHeight)).add(look.scale(0.28));
-        DustParticleOptions glow = new DustParticleOptions(0x46D9FF, 0.25f);
-        for (ServerPlayer viewer : level.players()) {
-            if (viewer == owner) continue;
-            for (int side = -1; side <= 1; side += 2) {
-                Vec3 eye = face.add(right.scale(side * Config.data.eyeSpacing));
-                level.sendParticles(viewer, glow, false, false, eye.x, eye.y, eye.z, 1, 0, 0, 0, 0);
-            }
-        }
     }
 }

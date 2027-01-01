@@ -11,8 +11,10 @@ public class Extras implements ModInitializer {
     @Override
     public void onInitialize() {
         Config.load();
+        Fx.register();
         ChunkLoaderBlock.register();
         QoL.register();
+        Farm.register();
         Aura.register();
         Tuning.register();
     }

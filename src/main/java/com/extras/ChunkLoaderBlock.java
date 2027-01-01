@@ -52,7 +52,7 @@ public class ChunkLoaderBlock extends Block {
         if (level instanceof ServerLevel server) {
             boolean on = !state.getValue(POWERED);
             server.setBlockAndUpdate(pos, state.setValue(POWERED, on));
-            server.setChunkForced(pos.getX() >> 4, pos.getZ() >> 4, on);
+            Farm.set(server, pos, on);
             if (player instanceof ServerPlayer sp) {
                 sp.sendOverlayMessage(Component.literal("Chunk loader " + (on ? "ON" : "OFF")));
             }
@@ -63,7 +63,7 @@ public class ChunkLoaderBlock extends Block {
     @Override
     protected void affectNeighborsAfterRemoval(BlockState state, ServerLevel level, BlockPos pos, boolean movedByPiston) {
         if (state.getValue(POWERED) && !level.getBlockState(pos).is(this)) {
-            level.setChunkForced(pos.getX() >> 4, pos.getZ() >> 4, false);
+            Farm.set(level, pos, false);
         }
     }
 }

@@ -9,10 +9,10 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 
-/** Lives in config/extras.json. The owner name stays on the server and is never in the jar. */
+/** Lives in config/extras.json. Also remembers active chunk loaders. */
 public class Config {
     public static class Data {
-        public String owner = "";
+        public java.util.List<String> loaders = new java.util.ArrayList<>();
         public double eyeHeight = 0.16;
         public double eyeSpacing = 0.12;
         public Map<String, String> auras = new HashMap<>();
@@ -28,7 +28,7 @@ public class Config {
                 Data read = GSON.fromJson(Files.readString(FILE), Data.class);
                 if (read != null) data = read;
                 if (data.auras == null) data.auras = new HashMap<>();
-                if (data.owner == null) data.owner = "";
+                if (data.loaders == null) data.loaders = new java.util.ArrayList<>();
             } else {
                 save();
             }
