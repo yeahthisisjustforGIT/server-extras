@@ -5,6 +5,11 @@ import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
 
@@ -49,6 +54,9 @@ public class Visuals implements ClientModInitializer {
         }
 
         Vec3 camera = context.levelState().cameraRenderState.pos;
+        // Only the owner's eyes are ever "open", and a pumpkin closes them.
+        String mine = mc.player.getAttached(Fx.EYES);
+        if (mine != null && !mine.isEmpty()) hearts(mc, camera, partial);
         submit(context, List.copyOf(solid), camera, false);
         submit(context, List.copyOf(glow), camera, true);
     }
@@ -67,6 +75,60 @@ public class Visuals implements ClientModInitializer {
                         }
                     }
                 });
+    }
+
+    // ---------- health ----------
+
+    private static final String[] HEART = {".XX.XX.", "XXXXXXX", "XXXXXXX", ".XXXXX.", "..XXX..", "...X..."};
+    private static final double PIXEL = 0.018;
+
+    private void hearts(Minecraft mc, Vec3 camera, float partial) {
+        for (Entity e : mc.level.entitiesForRendering()) {
+            if (!(e instanceof LivingEntity living) || e instanceof ArmorStand || e == mc.player
+                    || !living.isAlive() || living.isInvisible() || mc.player.distanceTo(living) > 24) continue;
+            Vec3 above = living.getPosition(partial)
+                    .add(0, living.getBbHeight() + (living instanceof Player ? 0.8 : 0.35), 0);
+            Vec3 forward = unit(above.subtract(camera), Z);
+            Vec3 right = unit(forward.cross(Y), X);
+            Vec3 up = right.cross(forward);
+
+            // Up to 20 hearts are shown as they are; tougher mobs are scaled to fit 20.
+            double max = living.getMaxHealth();
+            int total = (int) Math.min(20, Math.ceil(max / 2));
+            double filled = max > 40 ? living.getHealth() / max * 20 : living.getHealth() / 2;
+            for (int i = 0; i < total; i++) {
+                int row = i / 10;
+                int inRow = Math.min(10, total - row * 10);
+                Vec3 corner = above.add(right.scale((i % 10 - inRow / 2.0) * 8 * PIXEL))
+                        .add(up.scale(row * 7 * PIXEL));
+                double amount = filled - i;
+                int width = amount >= 0.75 ? 7 : amount > 0 ? 4 : 0;
+                heart(corner, right, up, forward, width);
+            }
+        }
+    }
+
+    /** A pixel heart: dark outline and back, with the left "width" columns filled red. */
+    private void heart(Vec3 corner, Vec3 right, Vec3 up, Vec3 forward, int width) {
+        for (int row = 0; row < HEART.length; row++) {
+            int from = HEART[row].indexOf('X');
+            int to = HEART[row].lastIndexOf('X') + 1;
+            double y = HEART.length - row;
+            pixels(corner, right, up, from - 0.5, to + 0.5, y - 0.5, y + 1.5, argb(0.85, 0x100000));
+            Vec3 front = corner.subtract(forward.scale(0.004));
+            pixels(front, right, up, from, to, y, y + 1, argb(1.0, 0x4A1010));
+            if (width > from) {
+                pixels(corner.subtract(forward.scale(0.008)), right, up, from, Math.min(to, width), y, y + 1,
+                        argb(1.0, row == 1 ? 0xFF6060 : 0xE01818));
+            }
+        }
+    }
+
+    private void pixels(Vec3 corner, Vec3 right, Vec3 up, double x0, double x1, double y0, double y1, int color) {
+        Vec3 left = corner.add(right.scale(x0 * PIXEL));
+        Vec3 end = corner.add(right.scale(x1 * PIXEL));
+        solid.add(new Quad(left.add(up.scale(y0 * PIXEL)), end.add(up.scale(y0 * PIXEL)),
+                end.add(up.scale(y1 * PIXEL)), left.add(up.scale(y1 * PIXEL)), color, color));
     }
 
     // ---------- shapes ----------
@@ -160,43 +222,135 @@ public class Visuals implements ClientModInitializer {
         double size = Double.parseDouble(s[3]);
         if (self) size = Math.min(1, size);
         double t = time * Double.parseDouble(s[4]);
-        boolean ground = s[6].equals("on");
         Vec3 feet = p.getPosition(partial);
-        int solidStart = solid.size(), glowStart = glow.size();
-
+        List<Part> body = body(p, partial, self);
         switch (style) {
-            case "saiyan", "kaioken", "blue" -> flames(feet, main, accent, style.equals("kaioken") ? 2.8 : 2.5, t, self);
-            case "cursed" -> cursed(p, feet, partial, t, main, accent);
-            case "shadow" -> shadow(feet, t, self, main, accent);
-            case "sakura" -> sakura(feet, t, self, main, accent);
-            case "cubes" -> cubes(feet, t, self, main, accent);
+            case "saiyan" -> { shell(body, main, 0.09, size); wisps(glow, body, main, accent, 0.42, size, t, 9); }
+            case "kaioken" -> { shell(body, main, 0.12, size); wisps(glow, body, main, accent, 0.55, size, t * 1.5, 10); }
+            case "blue" -> { shell(body, main, 0.09, size); wisps(glow, body, main, accent, 0.36, size, t, 9); }
+            case "cursed" -> { shell(body, main, 0.06, size); wisps(glow, body, main, accent, 0.18, size, t, 3);
+                cursed(p, feet, partial, t, main, accent); }
+            case "shadow" -> { wisps(solid, body, main, main, 0.4, size, t * 0.7, 8);
+                wisps(glow, body, accent, accent, 0.22, size, t * 0.7, 3); shell(body, accent, 0.04, size);
+                ring(solid, feet.add(0, 0.02, 0), X, Z, 0.05, 0.6 * size, argb(0.55, main)); }
+            case "sakura" -> { shell(body, main, 0.05, size); petals(body, t, main, accent, size); }
+            case "cubes" -> { shell(body, main, 0.05, size); cubes(body, t, main, accent, size); }
             default -> { }
         }
-        if (ground) ring(glow, feet.add(0, 0.05, 0), X, Z, 0.85 + 0.06 * Math.sin(t * 0.3), 0.3, argb(0.55, main));
+        if (s[6].equals("on")) ring(glow, feet.add(0, 0.05, 0), X, Z, 0.45 * size, 0.22, argb(0.4, main));
         if (s[5].equals("on")) sparks(feet, accent, t, self);
+    }
 
-        if (size != 1) {
-            resize(solid, solidStart, feet, size);
-            resize(glow, glowStart, feet, size);
+    /** One box of the player model: centre plus its three half-size axes. */
+    private record Part(Vec3 c, Vec3 x, Vec3 y, Vec3 z) { }
+
+    /** Boxes that follow the head, torso, arms and legs, including the walking swing. */
+    private List<Part> body(Player p, float partial, boolean self) {
+        List<Part> parts = new ArrayList<>();
+        Pose pose = p.getPose();
+        if (pose != Pose.STANDING && pose != Pose.CROUCHING) return parts;
+        double px = 0.9375 / 16;
+        double yaw = Math.toRadians(Mth.rotLerp(partial, p.yBodyRotO, p.yBodyRot));
+        Vec3 right = new Vec3(Math.cos(yaw), 0, Math.sin(yaw));
+        Vec3 front = new Vec3(-Math.sin(yaw), 0, Math.cos(yaw));
+        Vec3 feet = p.getPosition(partial);
+        double drop = pose == Pose.CROUCHING ? -0.18 : 0;
+        double phase = p.walkAnimation.position(partial) * 0.6662;
+        double amount = Math.min(1, p.walkAnimation.speed(partial));
+
+        for (int side = -1; side <= 1; side += 2) {
+            double leg = Math.cos(phase + (side > 0 ? 0 : Math.PI)) * 1.2 * amount;
+            parts.add(limb(feet.add(right.scale(side * 2 * px)).add(0, 12 * px, 0), right, front, leg, 2 * px, px));
+        }
+        if (self) return parts; // keep your own view clear
+        for (int side = -1; side <= 1; side += 2) {
+            double arm = Math.cos(phase + (side > 0 ? Math.PI : 0)) * amount;
+            parts.add(limb(feet.add(right.scale(side * 6 * px)).add(0, 22 * px + drop, 0), right, front, arm, 2 * px, px));
+        }
+        parts.add(new Part(feet.add(0, 18 * px + drop, 0), right.scale(4 * px), Y.scale(6 * px), front.scale(2 * px)));
+        parts.add(new Part(feet.add(0, 28 * px + drop, 0), right.scale(4 * px), Y.scale(4 * px), front.scale(4 * px)));
+        return parts;
+    }
+
+    /** An arm or leg: 12 pixels long, hanging from its joint and swung forwards or back. */
+    private Part limb(Vec3 joint, Vec3 right, Vec3 front, double swing, double half, double px) {
+        Vec3 down = Y.scale(-Math.cos(swing)).add(front.scale(Math.sin(swing)));
+        Vec3 depth = front.scale(Math.cos(swing)).add(Y.scale(Math.sin(swing)));
+        return new Part(joint.add(down.scale(6 * px)), right.scale(half), down.scale(6 * px), depth.scale(half));
+    }
+
+    /** A thin glow wrapped right around the body. */
+    private void shell(List<Part> body, int color, double alpha, double size) {
+        double grow = 0.035 * size;
+        for (Part part : body) {
+            Vec3 x = part.x.add(part.x.normalize().scale(grow));
+            Vec3 y = part.y.add(part.y.normalize().scale(grow));
+            Vec3 z = part.z.add(part.z.normalize().scale(grow));
+            int c = argb(alpha, color);
+            box(glow, part.c.add(x), y, z, c);
+            box(glow, part.c.subtract(x), y, z, c);
+            box(glow, part.c.add(y), x, z, c);
+            box(glow, part.c.subtract(y), x, z, c);
+            box(glow, part.c.add(z), x, y, c);
+            box(glow, part.c.subtract(z), x, y, c);
         }
     }
 
-    private void resize(List<Quad> list, int start, Vec3 origin, double size) {
-        for (int i = start; i < list.size(); i++) {
-            Quad q = list.get(i);
-            list.set(i, new Quad(origin.lerp(q.a, size), origin.lerp(q.b, size), origin.lerp(q.c, size),
-                    origin.lerp(q.d, size), q.from, q.to));
+    /** A point on the skin of a body part; i and n pick which one. */
+    private Vec3 skin(Part part, int i, int n) {
+        double a = noise(i, n, 1), b = noise(i, n, 2);
+        Vec3 face = (i % 2 == 0) ? part.z : part.x;
+        Vec3 along = (i % 2 == 0) ? part.x : part.z;
+        double sign = (i % 4 < 2) ? 1.08 : -1.08;
+        return part.c.add(face.scale(sign)).add(along.scale(a)).add(part.y.scale(b));
+    }
+
+    /** Flames that start on the skin and lick upwards. */
+    private void wisps(List<Quad> list, List<Part> body, int outer, int inner, double length, double size,
+                       double time, int perPart) {
+        int n = 0;
+        for (Part part : body) {
+            n++;
+            for (int i = 0; i < perPart; i++) {
+                double life = (time * 0.07 + Math.abs(noise(i, n, 3))) % 1.0;
+                Vec3 base = skin(part, i, n);
+                Vec3 out = unit(new Vec3(base.x - part.c.x, 0, base.z - part.c.z), X);
+                base = base.add(0, life * 0.18, 0);
+                Vec3 tip = base.add(out.scale(0.07 * size)).add(0, length * size * (1 - life * 0.5), 0);
+                Vec3 side = unit(out.cross(Y), X);
+                streak(list, base, tip, side, 0.13 * (1 - life * 0.6), argb(0.55 * (1 - life), outer));
+                streak(list, base, base.lerp(tip, 0.55), side, 0.06, argb(0.7 * (1 - life), inner));
+            }
         }
     }
 
-    private void cubes(Vec3 feet, double time, boolean self, int main, int accent) {
-        for (int i = 0; i < 20; i++) {
-            double rise = (time * 0.015 + i / 20.0) % 1.0;
-            double angle = time * 0.07 + i * 2.399;
-            Vec3 c = feet.add(Math.cos(angle) * 0.75, rise * (self ? 0.8 : 2.2), Math.sin(angle) * 0.75);
-            double half = 0.07 * (1 - rise) + 0.02;
-            cube(solid, c, half, time * 0.1 + i, argb(0.9, i % 3 == 0 ? accent : main));
-            cube(glow, c, half * 1.8, time * 0.1 + i, argb(0.25, main));
+    private void petals(List<Part> body, double time, int main, int accent, double size) {
+        int n = 0;
+        for (Part part : body) {
+            n++;
+            for (int i = 0; i < 5; i++) {
+                double life = (time * 0.015 + Math.abs(noise(i, n, 3))) % 1.0;
+                Vec3 base = skin(part, i, n);
+                Vec3 out = unit(new Vec3(base.x - part.c.x, 0, base.z - part.c.z), X);
+                Vec3 c = base.add(out.scale(life * 0.35 * size)).add(0, -life * 0.4, 0);
+                Vec3 u = new Vec3(Math.cos(time * 0.2 + i), Math.sin(time * 0.15 + i), 0).scale(0.05 * size);
+                Vec3 w = new Vec3(0, Math.cos(time * 0.17 + i), Math.sin(time * 0.17 + i)).scale(0.032 * size);
+                int color = argb(0.9 * (1 - life), i % 3 == 0 ? accent : main);
+                solid.add(new Quad(c.add(u), c.add(w), c.subtract(u), c.subtract(w), color, color));
+            }
+        }
+    }
+
+    /** Little blocks peeling off the body and floating up. */
+    private void cubes(List<Part> body, double time, int main, int accent, double size) {
+        int n = 0;
+        for (Part part : body) {
+            n++;
+            for (int i = 0; i < 5; i++) {
+                double life = (time * 0.025 + Math.abs(noise(i, n, 3))) % 1.0;
+                Vec3 c = skin(part, i, n).add(0, life * 0.45 * size, 0);
+                cube(solid, c, 0.035 * size * (1 - life) + 0.008, time * 0.1 + i, argb(0.9, i % 3 == 0 ? accent : main));
+            }
         }
     }
 
@@ -253,27 +407,6 @@ public class Visuals implements ClientModInitializer {
         }
     }
 
-    private void flames(Vec3 feet, int outer, int inner, double height, double time, boolean self) {
-        double top = self ? 0.8 : height;
-        int count = 14;
-        for (int i = 0; i < count; i++) {
-            double angle = Math.PI * 2 * i / count + Math.sin(time * 0.05) * 0.3;
-            Vec3 out = new Vec3(Math.cos(angle), 0, Math.sin(angle));
-            Vec3 side = new Vec3(-out.z, 0, out.x);
-            double flicker = 0.65 + 0.35 * Math.sin(time * 0.6 + i * 2.4);
-            Vec3 base = feet.add(out.scale(0.55));
-            Vec3 tip = feet.add(out.scale(0.28 + 0.12 * Math.sin(time * 0.4 + i)))
-                    .add(side.scale(0.15 * Math.sin(time * 0.5 + i * 1.7))).add(0, top * flicker, 0);
-            streak(glow, base, tip, side, 0.34, argb(0.45, outer));
-            streak(glow, base, base.lerp(tip, 0.6), side, 0.16, argb(0.55, inner));
-        }
-        // Energy rising off the ground.
-        for (int i = 0; i < 3; i++) {
-            double rise = (time * 0.04 + i / 3.0) % 1.0;
-            ring(glow, feet.add(0, rise * top * 0.6, 0), X, Z, 0.75 - rise * 0.3, 0.08, argb(0.5 * (1 - rise), inner));
-        }
-    }
-
     private void sparks(Vec3 feet, int color, double time, boolean self) {
         if (self) return;
         int frame = (int) (time / 4);
@@ -301,35 +434,6 @@ public class Visuals implements ClientModInitializer {
             }
             bolt(hand.add(0, -0.18, 0), hand.add(0, 0.3, 0), 0.22, time, side + 20, argb(0.9, accent));
         }
-    }
-
-    private void shadow(Vec3 feet, double time, boolean self, int main, int accent) {
-        double top = self ? 0.8 : 2.1;
-        for (int i = 0; i < 18; i++) {
-            double rise = (time * 0.025 + i / 18.0) % 1.0;
-            double angle = time * 0.08 + i * 2.399;
-            Vec3 from = feet.add(Math.cos(angle) * 0.6, rise * top, Math.sin(angle) * 0.6);
-            Vec3 to = feet.add(Math.cos(angle + 0.9) * 0.5, rise * top + 0.35, Math.sin(angle + 0.9) * 0.5);
-            streak(solid, from, to, Y, 0.22 * (1 - rise), argb(0.75, main));
-            streak(glow, from, to, Y, 0.06, argb(0.5 * (1 - rise), accent));
-        }
-        ring(solid, feet.add(0, 0.02, 0), X, Z, 0.05, 1.0, argb(0.6, main));
-        ring(glow, feet.add(0, 0.04, 0), X, Z, 0.9, 0.12, argb(0.6, accent));
-    }
-
-    private void sakura(Vec3 feet, double time, boolean self, int main, int accent) {
-        double top = self ? 0.8 : 2.2;
-        for (int i = 0; i < 30; i++) {
-            double fall = 1.0 - (time * 0.012 + i / 30.0) % 1.0;
-            double angle = time * 0.05 + i * 2.399;
-            double r = 0.55 + 0.35 * Math.abs(noise(i, 1, 1));
-            Vec3 c = feet.add(Math.cos(angle) * r, fall * top, Math.sin(angle) * r);
-            Vec3 u = new Vec3(Math.cos(time * 0.2 + i), Math.sin(time * 0.15 + i), 0).scale(0.07);
-            Vec3 v = new Vec3(0, Math.cos(time * 0.17 + i), Math.sin(time * 0.17 + i)).scale(0.045);
-            int color = argb(0.9, i % 3 == 0 ? accent : main);
-            solid.add(new Quad(c.add(u), c.add(v), c.subtract(u), c.subtract(v), color, color));
-        }
-        ring(glow, feet.add(0, 0.03, 0), X, Z, 0.75, 0.25, argb(0.4, main));
     }
 
     // ---------- eyes ----------

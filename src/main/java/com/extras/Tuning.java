@@ -11,11 +11,11 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
-import net.minecraft.world.effect.MobEffectInstance;
-import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.item.Items;
@@ -58,7 +58,10 @@ public class Tuning {
 
     private static final List<Flash> FLASHES = new ArrayList<>();
     private static final List<Orb> ORBS = new ArrayList<>();
-    private static final Map<UUID, Projectile> HELD = new HashMap<>();
+    private record Held(Projectile projectile, Vec3 velocity) { }
+
+    private static final Map<UUID, Held> HELD = new HashMap<>();
+    private static final Map<UUID, LivingEntity> SLOWED = new HashMap<>();
     private static float energy = 100;
     private static boolean infinity, destruction, wasSneaking;
     private static final List<Integer> taps = new ArrayList<>();
@@ -293,6 +296,7 @@ public class Tuning {
                     if (to.length() > 0.3) shove(e, e.getDeltaMovement().scale(0.4).add(to.normalize().scale(0.75)));
                 }
                 if (orb.life % 10 == 0) {
+                    for (LivingEntity t : around(level, orb.pos, 2.5, owner)) damage(level, owner, t, 5);
                     destroy(level, orb.pos, 2);
                 }
             } else if (!done) {
@@ -302,7 +306,7 @@ public class Tuning {
                 if (purple) {
                     destroy(level, next, 3);
                     for (LivingEntity t : around(level, next, 3.0, owner)) {
-                        if (orb.hit.add(t.getUUID())) damage(level, owner, t, 26);
+                        if (orb.hit.add(t.getUUID())) damage(level, owner, t, 34);
                     }
                 } else {
                     boolean max = orb.kind == Kind.MAX_RED;
@@ -311,7 +315,7 @@ public class Tuning {
                     if (wall || !around(level, next, 1.5, owner).isEmpty()) {
                         Vec3 at = wall ? orb.pos : next;
                         for (LivingEntity t : around(level, at, max ? 5 : 2.5, owner)) {
-                            damage(level, owner, t, max ? 14 : 8);
+                            damage(level, owner, t, max ? 19 : 11);
                             Vec3 away = orb.direction.scale(max ? 2.5 : 1.4);
                             shove(t, new Vec3(away.x, Math.max(0.4, away.y), away.z));
                         }
@@ -326,7 +330,15 @@ public class Tuning {
         }
     }
 
-    /** Things get slower the closer they come, and stop before touching you. */
+    private static final double REACH = 4.5, STOP = 1.4;
+
+    /** 1 at the edge of Infinity, falling smoothly to 0 right next to you. */
+    private static double closeness(double distance) {
+        double f = Math.max(0, Math.min(1, (distance - STOP) / (REACH - STOP)));
+        return f * f * (3 - 2 * f);
+    }
+
+    /** Things get slower the closer they come, and pick their old speed back up when let go. */
     private static void tickInfinity(ServerPlayer owner) {
         if (!infinity) return;
         if (limited(owner)) energy = Math.max(0, energy - 0.2f);
@@ -338,40 +350,71 @@ public class Tuning {
         }
         ServerLevel level = (ServerLevel) owner.level();
         Vec3 me = owner.getBoundingBox().getCenter();
-        AABB area = new AABB(me, me).inflate(5);
+        AABB area = new AABB(me, me).inflate(9);
         Set<UUID> near = new HashSet<>();
 
         for (Projectile p : level.getEntitiesOfClass(Projectile.class, area, p -> p.getOwner() != owner)) {
             Vec3 to = me.subtract(p.getBoundingBox().getCenter());
-            Vec3 velocity = p.getDeltaMovement();
-            boolean held = HELD.containsKey(p.getUUID());
-            if (!held && (velocity.dot(to) <= 0 || p.isNoGravity())) continue;
-            near.add(p.getUUID());
-            HELD.put(p.getUUID(), p);
-            p.setNoGravity(true);
-            double limit = Math.max(0, (to.length() - 1.6) * 0.12);
-            if (velocity.length() > limit) shove(p, velocity.normalize().scale(limit));
-        }
-        for (LivingEntity e : around(level, me, 3.0, owner)) {
-            Vec3 to = me.subtract(e.getBoundingBox().getCenter());
-            e.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, 10, 5, false, false));
-            Vec3 velocity = e.getDeltaMovement();
-            if (to.length() < 1.75) {
-                Vec3 away = to.normalize().scale(-0.15);
-                shove(e, new Vec3(away.x, velocity.y, away.z));
-            } else if (velocity.dot(to) > 0) {
-                shove(e, new Vec3(velocity.x * 0.3, velocity.y, velocity.z * 0.3));
+            double distance = to.length();
+            Held held = HELD.get(p.getUUID());
+            if (held == null) {
+                Vec3 velocity = p.getDeltaMovement();
+                if (velocity.dot(to) <= 0 || p.isNoGravity() || distance > REACH + velocity.length()) continue;
+                held = new Held(p, velocity);
+                HELD.put(p.getUUID(), held);
+                p.setNoGravity(true);
+            } else if (distance > REACH + 0.5) {
+                continue; // let go below, which restores its speed
             }
+            near.add(p.getUUID());
+            double original = held.velocity().length();
+            double speed = Math.min(original * closeness(distance), Math.max(0, distance - STOP) * 0.5);
+            shove(p, held.velocity().normalize().scale(speed));
         }
         HELD.entrySet().removeIf(entry -> {
             if (near.contains(entry.getKey())) return false;
-            entry.getValue().setNoGravity(false);
+            restore(entry.getValue());
+            return true;
+        });
+
+        Set<UUID> inside = new HashSet<>();
+        for (LivingEntity e : around(level, me, REACH, owner)) {
+            Vec3 to = me.subtract(e.getBoundingBox().getCenter());
+            double factor = closeness(to.length());
+            var speed = e.getAttribute(Attributes.MOVEMENT_SPEED);
+            if (speed != null) {
+                speed.addOrUpdateTransientModifier(new AttributeModifier(Extras.id("infinity"), factor - 1,
+                        AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+            }
+            inside.add(e.getUUID());
+            SLOWED.put(e.getUUID(), e);
+            // Also bleeds off momentum from lunges and jumps. Players move on their own side.
+            if (e instanceof ServerPlayer) continue;
+            Vec3 toward = new Vec3(to.x, 0, to.z).normalize();
+            double approach = e.getDeltaMovement().dot(toward);
+            if (approach > 0) shove(e, e.getDeltaMovement().subtract(toward.scale(approach * (1 - factor))));
+        }
+        SLOWED.entrySet().removeIf(entry -> {
+            if (inside.contains(entry.getKey())) return false;
+            unslow(entry.getValue());
             return true;
         });
     }
 
+    private static void restore(Held held) {
+        held.projectile().setNoGravity(false);
+        shove(held.projectile(), held.velocity());
+    }
+
+    private static void unslow(LivingEntity e) {
+        var speed = e.getAttribute(Attributes.MOVEMENT_SPEED);
+        if (speed != null) speed.removeModifier(Extras.id("infinity"));
+    }
+
     private static void release() {
-        HELD.values().forEach(p -> p.setNoGravity(false));
+        HELD.values().forEach(Tuning::restore);
         HELD.clear();
+        SLOWED.values().forEach(Tuning::unslow);
+        SLOWED.clear();
     }
 }
