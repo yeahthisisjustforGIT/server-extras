@@ -376,7 +376,7 @@ public class Visuals implements ClientModInitializer {
 
         double phase = p.walkAnimation.position(partial) * 0.6662;
         double amount = Math.min(1, p.walkAnimation.speed(partial));
-        double attack = Math.sin(Math.sqrt(p.getAttackAnim(partial)) * Math.PI);
+        double attack = Math.sin(Math.sqrt(p.getSwingAnimation(partial)) * Math.PI);
 
         for (int side = -1; side <= 1; side += 2) {
             double leg = riding ? 1.4 : Math.cos(phase + (side > 0 ? 0 : Math.PI)) * 1.2 * amount;
