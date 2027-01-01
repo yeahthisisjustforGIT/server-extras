@@ -7,8 +7,10 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
@@ -224,51 +226,177 @@ public class Visuals implements ClientModInitializer {
         double t = time * Double.parseDouble(s[4]);
         Vec3 feet = p.getPosition(partial);
         List<Part> body = body(p, partial, self);
+        // Flames stream backwards when you move.
+        Vec3 drag = new Vec3(p.getX() - p.xo, p.getY() - p.yo, p.getZ() - p.zo).scale(-2.5);
+        if (drag.length() > 1.2) drag = drag.normalize().scale(1.2);
+        boolean upright = p.getPose() == Pose.STANDING || p.getPose() == Pose.CROUCHING;
+        int solidStart = solid.size(), glowStart = glow.size();
+
+        if (upright) {
+            switch (style) {
+                case "saiyan", "kaioken", "blue" ->
+                        flames(feet, main, accent, style.equals("kaioken") ? 2.8 : 2.5, t, self, drag);
+                case "cursed" -> cursed(p, feet, partial, t, main, accent);
+                case "shadow" -> shadow(feet, t, self, main, accent);
+                case "sakura" -> sakura(feet, t, self, main, accent);
+                case "cubes" -> cubes(feet, t, self, main, accent);
+                default -> { }
+            }
+            if (size != 1) {
+                resize(solid, solidStart, feet, size);
+                resize(glow, glowStart, feet, size);
+            }
+        }
+
+        // The part that sticks to the model, so it turns and tilts with you.
         switch (style) {
-            case "saiyan" -> { shell(body, main, 0.09, size); wisps(glow, body, main, accent, 0.42, size, t, 9); }
-            case "kaioken" -> { shell(body, main, 0.12, size); wisps(glow, body, main, accent, 0.55, size, t * 1.5, 10); }
-            case "blue" -> { shell(body, main, 0.09, size); wisps(glow, body, main, accent, 0.36, size, t, 9); }
-            case "cursed" -> { shell(body, main, 0.06, size); wisps(glow, body, main, accent, 0.18, size, t, 3);
-                cursed(p, feet, partial, t, main, accent); }
-            case "shadow" -> { wisps(solid, body, main, main, 0.4, size, t * 0.7, 8);
-                wisps(glow, body, accent, accent, 0.22, size, t * 0.7, 3); shell(body, accent, 0.04, size);
-                ring(solid, feet.add(0, 0.02, 0), X, Z, 0.05, 0.6 * size, argb(0.55, main)); }
+            case "saiyan", "kaioken", "blue" -> { shell(body, main, 0.08, size); wisps(glow, body, main, accent, 0.26, size, t * 1.3, 6); }
+            case "cursed" -> { shell(body, main, 0.06, size); wisps(glow, body, main, accent, 0.18, size, t, 3); }
+            case "shadow" -> { shell(body, accent, 0.05, size); wisps(solid, body, main, main, 0.3, size, t * 0.7, 5); }
             case "sakura" -> { shell(body, main, 0.05, size); petals(body, t, main, accent, size); }
             case "cubes" -> { shell(body, main, 0.05, size); cubes(body, t, main, accent, size); }
             default -> { }
         }
-        if (s[6].equals("on")) ring(glow, feet.add(0, 0.05, 0), X, Z, 0.45 * size, 0.22, argb(0.4, main));
+        if (s[6].equals("on")) {
+            ring(glow, feet.add(0, 0.05, 0), X, Z, (0.75 + 0.08 * Math.sin(t * 0.4)) * size, 0.3, argb(0.5, main));
+            double wave = (t * 0.035) % 1.0;
+            ring(glow, feet.add(0, 0.04, 0), X, Z, (0.4 + wave * 1.3) * size, 0.12, argb(0.6 * (1 - wave), accent));
+        }
         if (s[5].equals("on")) sparks(feet, accent, t, self);
+    }
+
+    private void resize(List<Quad> list, int start, Vec3 origin, double size) {
+        for (int i = start; i < list.size(); i++) {
+            Quad q = list.get(i);
+            list.set(i, new Quad(origin.lerp(q.a, size), origin.lerp(q.b, size), origin.lerp(q.c, size),
+                    origin.lerp(q.d, size), q.from, q.to));
+        }
+    }
+
+    private void flames(Vec3 feet, int outer, int inner, double height, double time, boolean self, Vec3 drag) {
+        double top = self ? 0.8 : height * (1 + 0.14 * Math.sin(time * 0.22) + 0.08 * Math.sin(time * 0.57));
+        int count = 18;
+        for (int i = 0; i < count; i++) {
+            double angle = Math.PI * 2 * i / count + time * 0.045 + Math.sin(time * 0.2 + i) * 0.18;
+            Vec3 out = new Vec3(Math.cos(angle), 0, Math.sin(angle));
+            Vec3 side = new Vec3(-out.z, 0, out.x);
+            double flicker = 0.55 + 0.3 * Math.sin(time * 0.9 + i * 2.4) + 0.15 * Math.sin(time * 1.7 + i * 5.1);
+            Vec3 base = feet.add(out.scale(0.55));
+            Vec3 tip = feet.add(out.scale(0.28 + 0.12 * Math.sin(time * 0.4 + i)))
+                    .add(side.scale(0.24 * Math.sin(time * 0.8 + i * 1.7))).add(0, top * flicker, 0).add(drag);
+            streak(glow, base, tip, side, 0.34, argb(0.45, outer));
+            streak(glow, base, base.lerp(tip, 0.6), side, 0.16, argb(0.55, inner));
+        }
+        // Energy rising off the ground.
+        for (int i = 0; i < 3; i++) {
+            double rise = (time * 0.04 + i / 3.0) % 1.0;
+            ring(glow, feet.add(0, rise * top * 0.6, 0), X, Z, 0.75 - rise * 0.3, 0.08, argb(0.5 * (1 - rise), inner));
+        }
+    }
+
+    private void shadow(Vec3 feet, double time, boolean self, int main, int accent) {
+        double top = self ? 0.8 : 2.1;
+        for (int i = 0; i < 18; i++) {
+            double rise = (time * 0.025 + i / 18.0) % 1.0;
+            double angle = time * 0.08 + i * 2.399;
+            Vec3 from = feet.add(Math.cos(angle) * 0.6, rise * top, Math.sin(angle) * 0.6);
+            Vec3 to = feet.add(Math.cos(angle + 0.9) * 0.5, rise * top + 0.35, Math.sin(angle + 0.9) * 0.5);
+            streak(solid, from, to, Y, 0.22 * (1 - rise), argb(0.75, main));
+            streak(glow, from, to, Y, 0.06, argb(0.5 * (1 - rise), accent));
+        }
+        ring(solid, feet.add(0, 0.02, 0), X, Z, 0.05, 1.0, argb(0.6, main));
+        ring(glow, feet.add(0, 0.04, 0), X, Z, 0.9, 0.12, argb(0.6, accent));
+    }
+
+    private void sakura(Vec3 feet, double time, boolean self, int main, int accent) {
+        double top = self ? 0.8 : 2.2;
+        for (int i = 0; i < 30; i++) {
+            double fall = 1.0 - (time * 0.012 + i / 30.0) % 1.0;
+            double angle = time * 0.05 + i * 2.399;
+            double r = 0.55 + 0.35 * Math.abs(noise(i, 1, 1));
+            Vec3 c = feet.add(Math.cos(angle) * r, fall * top, Math.sin(angle) * r);
+            Vec3 u = new Vec3(Math.cos(time * 0.2 + i), Math.sin(time * 0.15 + i), 0).scale(0.07);
+            Vec3 v = new Vec3(0, Math.cos(time * 0.17 + i), Math.sin(time * 0.17 + i)).scale(0.045);
+            int color = argb(0.9, i % 3 == 0 ? accent : main);
+            solid.add(new Quad(c.add(u), c.add(v), c.subtract(u), c.subtract(v), color, color));
+        }
+        ring(glow, feet.add(0, 0.03, 0), X, Z, 0.75, 0.25, argb(0.4, main));
+    }
+
+    private void cubes(Vec3 feet, double time, boolean self, int main, int accent) {
+        for (int i = 0; i < 20; i++) {
+            double rise = (time * 0.015 + i / 20.0) % 1.0;
+            double angle = time * 0.07 + i * 2.399;
+            Vec3 c = feet.add(Math.cos(angle) * 0.75, rise * (self ? 0.8 : 2.2), Math.sin(angle) * 0.75);
+            double half = 0.07 * (1 - rise) + 0.02;
+            cube(solid, c, half, time * 0.1 + i, argb(0.9, i % 3 == 0 ? accent : main));
+            cube(glow, c, half * 1.8, time * 0.1 + i, argb(0.25, main));
+        }
     }
 
     /** One box of the player model: centre plus its three half-size axes. */
     private record Part(Vec3 c, Vec3 x, Vec3 y, Vec3 z) { }
 
-    /** Boxes that follow the head, torso, arms and legs, including the walking swing. */
+    /** Boxes that follow the head, torso, arms and legs in whatever pose the player is in. */
     private List<Part> body(Player p, float partial, boolean self) {
         List<Part> parts = new ArrayList<>();
         Pose pose = p.getPose();
-        if (pose != Pose.STANDING && pose != Pose.CROUCHING) return parts;
         double px = 0.9375 / 16;
+        float pitch = p.getViewXRot(partial);
+        float headYaw = p.getViewYRot(partial);
+        Vec3 look = Vec3.directionFromRotation(pitch, headYaw);
+        Vec3 headUp = Vec3.directionFromRotation(pitch - 90, headYaw);
+        Vec3 headRight = Vec3.directionFromRotation(0, headYaw + 90);
         double yaw = Math.toRadians(Mth.rotLerp(partial, p.yBodyRotO, p.yBodyRot));
         Vec3 right = new Vec3(Math.cos(yaw), 0, Math.sin(yaw));
         Vec3 front = new Vec3(-Math.sin(yaw), 0, Math.cos(yaw));
         Vec3 feet = p.getPosition(partial);
-        double drop = pose == Pose.CROUCHING ? -0.18 : 0;
+
+        if (pose == Pose.SWIMMING || pose == Pose.FALL_FLYING) {
+            // Lying flat: the whole body points where you look.
+            Vec3 middle = feet.add(0, 0.3, 0);
+            Vec3 side = unit(look.cross(Y), right);
+            Vec3 thick = side.cross(look);
+            parts.add(new Part(middle, side.scale(4 * px), look.scale(6 * px), thick.scale(2 * px)));
+            parts.add(new Part(middle.subtract(look.scale(12 * px)), side.scale(4 * px), look.scale(6 * px), thick.scale(2 * px)));
+            if (!self) parts.add(new Part(middle.add(look.scale(10 * px)), side.scale(4 * px), look.scale(4 * px), thick.scale(4 * px)));
+            return parts;
+        }
+        if (pose != Pose.STANDING && pose != Pose.CROUCHING) return parts;
+
+        boolean crouch = pose == Pose.CROUCHING;
+        boolean riding = p.isPassenger();
+        Vec3 hip = feet.add(0, 12 * px, 0);
+        if (crouch) hip = hip.subtract(front.scale(4 * px));
+        // Crouching tips the torso forwards.
+        double lean = crouch ? 0.5 : 0;
+        Vec3 spine = Y.scale(Math.cos(lean)).add(front.scale(Math.sin(lean)));
+        Vec3 chest = front.scale(Math.cos(lean)).subtract(Y.scale(Math.sin(lean)));
+        Vec3 neck = hip.add(spine.scale(12 * px));
+
         double phase = p.walkAnimation.position(partial) * 0.6662;
         double amount = Math.min(1, p.walkAnimation.speed(partial));
+        double attack = Math.sin(Math.sqrt(p.getAttackAnim(partial)) * Math.PI);
 
         for (int side = -1; side <= 1; side += 2) {
-            double leg = Math.cos(phase + (side > 0 ? 0 : Math.PI)) * 1.2 * amount;
-            parts.add(limb(feet.add(right.scale(side * 2 * px)).add(0, 12 * px, 0), right, front, leg, 2 * px, px));
+            double leg = riding ? 1.4 : Math.cos(phase + (side > 0 ? 0 : Math.PI)) * 1.2 * amount;
+            parts.add(limb(hip.add(right.scale(side * 2 * px)), right, front, leg, 2 * px, px));
         }
+        parts.add(new Part(hip.add(spine.scale(6 * px)), right.scale(4 * px), spine.scale(6 * px), chest.scale(2 * px)));
         if (self) return parts; // keep your own view clear
+
         for (int side = -1; side <= 1; side += 2) {
             double arm = Math.cos(phase + (side > 0 ? Math.PI : 0)) * amount;
-            parts.add(limb(feet.add(right.scale(side * 6 * px)).add(0, 22 * px + drop, 0), right, front, arm, 2 * px, px));
+            boolean mainArm = (side > 0) == (p.getMainArm() == HumanoidArm.RIGHT);
+            ItemStack held = mainArm ? p.getMainHandItem() : p.getOffhandItem();
+            if (!held.isEmpty()) arm = arm * 0.5 + 0.31;
+            if (mainArm) arm += attack * 1.4;
+            Vec3 shoulder = neck.subtract(spine.scale(2 * px)).add(right.scale(side * 6 * px));
+            parts.add(limb(shoulder, right, front, arm, 2 * px, px));
         }
-        parts.add(new Part(feet.add(0, 18 * px + drop, 0), right.scale(4 * px), Y.scale(6 * px), front.scale(2 * px)));
-        parts.add(new Part(feet.add(0, 28 * px + drop, 0), right.scale(4 * px), Y.scale(4 * px), front.scale(4 * px)));
+        // The head turns and tilts around the neck.
+        parts.add(new Part(neck.add(headUp.scale(4 * px)), headRight.scale(4 * px), headUp.scale(4 * px),
+                look.scale(4 * px)));
         return parts;
     }
 
